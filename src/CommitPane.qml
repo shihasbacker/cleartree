@@ -47,6 +47,7 @@ Item {
                 spacing: 8
 
                 Label {
+                    textFormat: Text.PlainText
                     objectName: root.stash ? "stashSummary" : "commitSummary"
                     Layout.fillWidth: true
                     text: root.stash ? (root.info.message || qsTr("Stashed changes")) : (root.info.summary || "")
@@ -58,6 +59,7 @@ Item {
                     elide: Text.ElideRight
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: text !== ""
                     text: root.stash ? "" : (root.info.body || "")
@@ -86,6 +88,7 @@ Item {
                         radius: 10
                         color: Format.tint(theme.accent, 0.16)
                         Label {
+                            textFormat: Text.PlainText
                             anchors.centerIn: parent
                             text: "\uf187"
                             font.family: "JetBrainsMono Nerd Font"
@@ -94,17 +97,20 @@ Item {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: root.stash ? qsTr("From %1").arg(root.info.branch || "") : (root.info.author || "")
                         font.pixelSize: 12
                         font.weight: Font.DemiBold
                         color: Format.fg(theme)
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: "·"
                         font.pixelSize: 12
                         color: Format.subtle(theme)
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: Format.relative(root.info.time, root.now, translator.language)
                         font.pixelSize: 12
                         color: root.muted
@@ -128,6 +134,7 @@ Item {
                             anchors.centerIn: parent
                             spacing: 5
                             Label {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: String(root.info.sha || "").substring(0, 8)
                                 font.family: "monospace"
@@ -135,6 +142,7 @@ Item {
                                 color: shaArea.containsMouse ? Format.fg(theme) : root.muted
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: "\uf0c5"
                                 font.family: "JetBrainsMono Nerd Font"
@@ -173,6 +181,7 @@ Item {
                         Material.elevation: 0
                         onClicked: root.restoreRequested()
                         contentItem: Label {
+                            textFormat: Text.PlainText
                             text: restoreButton.text
                             font.pixelSize: 13
                             font.bold: true
@@ -191,6 +200,7 @@ Item {
                         onClicked: root.dropRequested()
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: qsTr("Restoring brings these changes back into your files and removes the stash.")
                         color: root.muted
@@ -250,6 +260,7 @@ Item {
     }
 
     Label {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         visible: root.info.sha === undefined
         text: root.stash ? "" : qsTr("No commit selected")

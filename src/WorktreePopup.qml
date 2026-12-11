@@ -45,6 +45,7 @@ Popup {
         LayoutMirroring.childrenInherit: true
 
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             leftPadding: 4
             text: qsTr("Worktrees").toUpperCase()
@@ -92,6 +93,7 @@ Popup {
                     anchors.rightMargin: 10
                     spacing: 10
                     Label {
+                        textFormat: Text.PlainText
                         text: row.modelData.worktree ? "" : ""
                         font.family: "JetBrainsMono Nerd Font"
                         font.pixelSize: 15
@@ -101,6 +103,7 @@ Popup {
                         Layout.fillWidth: true
                         spacing: 1
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: row.modelData.worktree ? row.modelData.name : qsTr("Main worktree")
                             font.bold: row.open
@@ -109,6 +112,7 @@ Popup {
                             elide: Text.ElideRight
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: row.modelData.worktree ? (row.modelData.branch || "")
                                                          : qsTr("%1 · %2").arg(row.modelData.name).arg(row.modelData.branch || "")

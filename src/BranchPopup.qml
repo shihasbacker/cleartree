@@ -126,6 +126,7 @@ Popup {
                 color: !modelData.header && index === root.highlighted ? Format.selected(theme) : "transparent"
 
                 Label {
+                    textFormat: Text.PlainText
                     visible: row.modelData.header === true
                     anchors.fill: parent
                     anchors.leftMargin: 6
@@ -144,12 +145,14 @@ Popup {
                     anchors.rightMargin: 10
                     spacing: 8
                     Label {
+                        textFormat: Text.PlainText
                         Layout.preferredWidth: 14
                         text: row.modelData.current ? "✓" : ""
                         color: theme.accent
                         font.bold: true
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: row.modelData.name || ""
                         font.bold: row.modelData.current === true
@@ -174,6 +177,7 @@ Popup {
             }
 
             Label {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 visible: list.count === 0
                 text: qsTr("No branch matches")

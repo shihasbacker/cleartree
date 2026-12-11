@@ -13,12 +13,15 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QQmlComponent>
+#include <QTcpServer>
 #include <QRegularExpression>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include "backend.h"
 #include "filepicker.h"
+#include "offline.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -290,7 +293,113 @@ private slots:
                                       "remote.origin.url ssh://git@github.com/mine/app.git\n"),
                  QString("mine"));
         QCOMPARE(Backend::githubOwner("remote.origin.url https://git.example.com:51880/team/app.git\n"), QString());
+        // github.com has to be the host, not the end of another or a folder.
+        QCOMPARE(Backend::githubOwner("remote.origin.url https://notgithub.com/team/app\n"), QString());
+        QCOMPARE(Backend::githubOwner("remote.origin.url https://evil.example/github.com/team/app\n"), QString());
+        QCOMPARE(Backend::githubOwner("remote.origin.url https://user:pw@GitHub.com:443/team/app\n"), QString("team"));
         QCOMPARE(Backend::githubOwner(""), QString());
+    }
+
+    void repositoriesCantRunTheirOwnPrograms() {
+        // A repository unpacked from an archive brings its own .git/config,
+        // which can name programs for git to run. Looking at it runs none.
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        const QString ran = root.filePath("ran");
+        git(repo, {"config", "core.fsmonitor", "sh -c 'touch \"" + ran + "-fsmonitor\"'"});
+        write(repo + "/.gitattributes", "*.md diff=shout\n");
+        git(repo, {"config", "diff.shout.textconv", "sh -c 'touch \"" + ran + "-textconv\"; tr a-z A-Z < \"$0\"'"});
+        write(repo + "/readme.md", "hello\nworld\n");
+
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.currentPath(), repo);
+        QTRY_VERIFY(!backend.scanning());
+        QTRY_COMPARE(backend.changes().size(), 2);
+        backend.selectChange(int(names(backend.changes(), "path").indexOf("readme.md")));
+        QTRY_VERIFY(names(backend.diff(), "t").contains("world"));
+        QTRY_COMPARE(backend.busy(), QString());
+        QVERIFY(!QFileInfo::exists(ran + "-fsmonitor"));
+        QVERIFY(!QFileInfo::exists(ran + "-textconv"));
+    }
+
+    void discardingTakesPathsLiterally() {
+        // A file named like a pattern is only itself: discarding "[ab].md"
+        // leaves a.md's changes alone.
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        write(repo + "/a.md", "a\n");
+        write(repo + "/[ab].md", "pattern\n");
+        git(repo, {"add", "."});
+        git(repo, {"commit", "-q", "-m", "Add both"});
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        backend.setTrash([](const QString &path) { return QFile::remove(path); });
+        QTRY_COMPARE(backend.branch(), QString("main"));
+
+        write(repo + "/a.md", "a changed\n");
+        write(repo + "/[ab].md", "pattern changed\n");
+        backend.refresh();
+        QTRY_COMPARE(backend.changes().size(), 2);
+        backend.discardChange(int(names(backend.changes(), "path").indexOf("[ab].md")));
+        QTRY_COMPARE(names(backend.changes(), "path"), QStringList{"a.md"});
+        QFile a(repo + "/a.md");
+        QVERIFY(a.open(QIODevice::ReadOnly));
+        QCOMPARE(a.readAll(), QByteArray("a changed\n"));
+    }
+
+    void windowReachesNoServer() {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const QByteArray qml = "import QtQuick\nImage { source: \"http://127.0.0.1:"
+                               + QByteArray::number(server.serverPort()) + "/x.png\" }";
+        const auto load = [&](QQmlEngine &engine) {
+            QQmlComponent component(&engine);
+            component.setData(qml, QUrl());
+            return std::unique_ptr<QObject>(component.create());
+        };
+        {
+            // Without the factory, an image would reach the server...
+            QQmlEngine engine;
+            auto image = load(engine);
+            QVERIFY(image);
+            QTRY_VERIFY(server.hasPendingConnections());
+            delete server.nextPendingConnection();
+        }
+        // ...and with it, the image fails without trying.
+        OfflineNetworkFactory offline;
+        QQmlEngine engine;
+        engine.setNetworkAccessManagerFactory(&offline);
+        auto image = load(engine);
+        QVERIFY(image);
+        QTRY_COMPARE(image->property("status").toInt(), 3); // Image.Error
+        QVERIFY(!server.waitForNewConnection(200));
+    }
+
+    void everyTextIsPlain() {
+        // Commit messages, branch and file names, and remotes' errors are
+        // shown as written: never read as HTML, which could fetch images or
+        // dress one message up as another.
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        static const QRegularExpression opener(R"(^(\s*)(?:[\w.]+:\s*)?(?:Label|Text)\s*\{\s*$)");
+        QStringList problems;
+        for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml"}, QDir::Files)) {
+            QFile file(info.filePath());
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            const QStringList lines = QString::fromUtf8(file.readAll()).split('\n');
+            for (qsizetype i = 0; i < lines.size(); ++i) {
+                if (!opener.match(lines[i]).hasMatch())
+                    continue;
+                bool plain = false;
+                int depth = 1;
+                for (qsizetype j = i + 1; j < lines.size() && depth > 0; ++j) {
+                    if (depth == 1 && lines[j].trimmed() == "textFormat: Text.PlainText")
+                        plain = true;
+                    depth += lines[j].count('{') - lines[j].count('}');
+                }
+                if (!plain)
+                    problems << info.fileName() + ":" + QString::number(i + 1);
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable("not plain text: " + problems.join(", ")));
     }
 
     void scanGroupsRepositoriesByGitHubOwner() {
@@ -1262,7 +1371,8 @@ private slots:
         QCOMPARE(item(welcomeContent, "clonePlan")->property("text").toString(),
                  QString("Clones into %1").arg(dir.filePath("cloned/project")));
         click(cloneButton);
-        QTRY_VERIFY(!welcome->property("visible").toBool());
+        // A real clone, which a busy CI machine can take a while over.
+        QTRY_VERIFY_WITH_TIMEOUT(!welcome->property("visible").toBool(), 30000);
         QCOMPARE(backend.roots(), QStringList{dir.filePath("cloned")});
         QTRY_COMPARE(backend.currentPath(), dir.filePath("cloned/project"));
 

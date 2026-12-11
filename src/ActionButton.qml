@@ -38,6 +38,7 @@ AbstractButton {
             spacing: 8
             Label {
                 id: icon
+                textFormat: Text.PlainText
                 visible: root.glyph !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.glyph
@@ -54,6 +55,7 @@ AbstractButton {
                 }
             }
             Label {
+                textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.text
                 font.pixelSize: 13

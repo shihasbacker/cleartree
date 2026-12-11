@@ -23,6 +23,7 @@ Rectangle {
     Behavior on border.color { ColorAnimation { duration: 100 } }
 
     Label {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         visible: root.tick > 0
         text: root.tick === 2 ? "–" : "✓"

@@ -125,6 +125,7 @@ Popup {
                     anchors.bottomMargin: 5
                     spacing: 6
                     Label {
+                        textFormat: Text.PlainText
                         Layout.alignment: Qt.AlignBottom
                         visible: !String(row.modelData.group).startsWith(":")
                         text: "\uf09b"
@@ -133,6 +134,7 @@ Popup {
                         color: root.muted
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignBottom
                         text: row.modelData.group === ":added" ? qsTr("Added").toUpperCase()
@@ -170,11 +172,13 @@ Popup {
                     spacing: 8
 
                     Label {
+                        textFormat: Text.PlainText
                         text: "\uf401"
                         font.family: "JetBrainsMono Nerd Font"
                         color: row.open || row.family ? theme.accent : root.muted
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: row.modelData.name || ""
                         font.bold: row.open || row.family
@@ -204,6 +208,7 @@ Popup {
                     }
                     // Keeps a repository that isn't on GitHub in the list.
                     Label {
+                        textFormat: Text.PlainText
                         objectName: "pin"
                         visible: !row.modelData.github
                         text: "\uf435"
@@ -225,6 +230,7 @@ Popup {
             }
 
             Label {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 width: parent.width - 32
                 horizontalAlignment: Text.AlignHCenter
@@ -247,6 +253,7 @@ Popup {
             Layout.fillWidth: true
             spacing: 8
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 leftPadding: 4
                 text: backend.scanning ? qsTr("Looking for repositories…")

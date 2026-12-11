@@ -58,6 +58,7 @@ Item {
                     onToggled: backend.setAllIncluded(backend.includedCount !== backend.changes.length)
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: qsTr("%Ln changed files", "", backend.changes.length)
                     color: root.muted
@@ -126,6 +127,7 @@ Item {
             }
 
             Label {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 width: parent.width - 48
                 horizontalAlignment: Text.AlignHCenter
@@ -168,11 +170,13 @@ Item {
                         anchors.rightMargin: 12
                         spacing: 8
                         Label {
+                            textFormat: Text.PlainText
                             text: "\uf187"
                             font.family: "JetBrainsMono Nerd Font"
                             color: root.muted
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: qsTr("Stashed changes")
                             font.pixelSize: 13
@@ -184,6 +188,7 @@ Item {
                             tone: root.muted
                         }
                         Label {
+                            textFormat: Text.PlainText
                             text: stashSection.expanded ? "▾" : "▸"
                             color: root.muted
                         }
@@ -246,6 +251,7 @@ Item {
                             spacing: 1
                             Item { Layout.fillHeight: true }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: stashRow.modelData.message || qsTr("Stashed changes")
                                 font.pixelSize: 13
@@ -253,6 +259,7 @@ Item {
                                 elide: Text.ElideRight
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: qsTr("%1 · %2").arg(stashRow.modelData.branch)
                                                      .arg(Format.relative(stashRow.modelData.time, root.now, translator.language))
@@ -330,6 +337,7 @@ Item {
                             }
                             // Git's habit: a summary reads best within 72 characters.
                             Label {
+                                textFormat: Text.PlainText
                                 objectName: "summaryCount"
                                 Layout.rightMargin: 11
                                 visible: summary.length >= 50
@@ -411,6 +419,7 @@ Item {
                             anchors.centerIn: parent
                             spacing: 7
                             Label {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: ""
                                 font.family: "JetBrainsMono Nerd Font"
@@ -418,6 +427,7 @@ Item {
                                 color: parent.parent.color
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(implicitWidth, commitButton.availableWidth - 2 * (keyHint.visible ? keyHint.width + 8 : 0) - 24)
                                 text: commitButton.text
@@ -430,6 +440,7 @@ Item {
                         // Ctrl+Enter commits from anywhere on this tab.
                         Label {
                             id: keyHint
+                            textFormat: Text.PlainText
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             visible: commitButton.enabled && commitButton.availableWidth > 250

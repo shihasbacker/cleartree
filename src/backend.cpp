@@ -31,8 +31,11 @@ constexpr int maxChanges = 5000;
 constexpr int historyLength = 500;
 
 // Every command gets these first, so paths come back as they are rather
-// than quoted and escaped, and nothing is colored.
-const QStringList gitPrefix{"-c", "core.quotepath=false", "-c", "color.ui=never"};
+// than quoted and escaped, and nothing is colored. A repository's own config
+// can name a program for git to run as its file-system monitor, and every
+// repository found is asked for its status, even one just unpacked from an
+// archive; so that program never runs.
+const QStringList gitPrefix{"-c", "core.quotepath=false", "-c", "color.ui=never", "-c", "core.fsmonitor=false"};
 
 // Git must never stop to ask a question nobody can answer: there is no
 // terminal behind the window. A command that needs a password fails, and the
@@ -41,6 +44,9 @@ QProcessEnvironment gitEnvironment() {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert("GIT_TERMINAL_PROMPT", "0");
     env.insert("GIT_OPTIONAL_LOCKS", "0");
+    // Paths are file names, never patterns: discarding a file named "[ab].js"
+    // must not also restore a.js and b.js.
+    env.insert("GIT_LITERAL_PATHSPECS", "1");
     if (!env.contains("GIT_SSH_COMMAND"))
         env.insert("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
     return env;
@@ -292,8 +298,10 @@ QVariantList Backend::scanRoots(const QStringList &roots) {
 
 QString Backend::githubOwner(const QByteArray &remoteConfig) {
     // git@github.com:owner/repo.git, https://github.com/owner/repo,
-    // ssh://git@github.com/owner/repo, with or without credentials.
-    static const QRegularExpression github("github\\.com[:/]+([^/\\s]+)/", QRegularExpression::CaseInsensitiveOption);
+    // ssh://git@github.com/owner/repo, with or without credentials; github.com
+    // must be the host, not a part of another one or of the path.
+    static const QRegularExpression github("^(?:[a-z][a-z0-9+.-]*://)?(?:[^@/\\s]+@)?github\\.com(?::\\d+)?[:/]+([^/\\s]+)/",
+                                           QRegularExpression::CaseInsensitiveOption);
     QString first;
     for (const QString &line : QString::fromUtf8(remoteConfig).split('\n', Qt::SkipEmptyParts)) {
         const auto match = github.match(line.section(' ', 1));
@@ -932,13 +940,15 @@ void Backend::loadDiff() {
     }
     const QVariantMap change = m_changes[m_selectedChange].toMap();
     const QString path = change.value("path").toString();
+    // Every diff shown passes --no-ext-diff and --no-textconv, so a
+    // repository's config can't make showing one run a program.
     QStringList args;
     if (change.value("untracked").toBool())
-        args = {"diff", "--no-index", "--no-ext-diff", "--", "/dev/null", path};
+        args = {"diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", path};
     else if (m_unborn)
-        args = {"diff", "--cached", "--no-ext-diff", "--", path};
+        args = {"diff", "--cached", "--no-ext-diff", "--no-textconv", "--", path};
     else {
-        args = {"diff", "HEAD", "--no-ext-diff", "-M", "--", path};
+        args = {"diff", "HEAD", "--no-ext-diff", "--no-textconv", "-M", "--", path};
         if (!change.value("oldPath").toString().isEmpty())
             args << change.value("oldPath").toString();
     }
@@ -990,10 +1000,11 @@ void Backend::loadBranches() {
 }
 
 void Backend::switchBranch(const QString &name, bool remote) {
+    // After --, a name is only ever a branch, never an option.
     if (remote)
-        action("switch", {"switch", "--track", name});
+        action("switch", {"switch", "--track", "--", name});
     else
-        action("switch", {"switch", name});
+        action("switch", {"switch", "--", name});
 }
 
 void Backend::createBranch(const QString &name) {
@@ -1149,7 +1160,7 @@ void Backend::loadCommitDiff() {
         return;
     }
     const QVariantMap file = m_commitFiles[m_selectedCommitFile].toMap();
-    QStringList args{"show", "--format=", "--no-ext-diff", "-M", "--diff-merges=first-parent",
+    QStringList args{"show", "--format=", "--no-ext-diff", "--no-textconv", "-M", "--diff-merges=first-parent",
                      m_selectedCommitSha, "--", file.value("path").toString()};
     if (!file.value("oldPath").toString().isEmpty())
         args << file.value("oldPath").toString();
@@ -1282,8 +1293,8 @@ void Backend::loadStashDiff() {
     const QVariantMap file = m_stashFiles[m_selectedStashFile].toMap();
     const QString sha = m_selectedStashSha;
     QStringList args = file.value("untracked").toBool()
-                           ? QStringList{"show", "--format=", "--no-ext-diff", sha + "^3", "--", file.value("path").toString()}
-                           : QStringList{"diff", "--no-ext-diff", "-M", sha + "^1", sha, "--", file.value("path").toString()};
+                           ? QStringList{"show", "--format=", "--no-ext-diff", "--no-textconv", sha + "^3", "--", file.value("path").toString()}
+                           : QStringList{"diff", "--no-ext-diff", "--no-textconv", "-M", sha + "^1", sha, "--", file.value("path").toString()};
     if (!file.value("oldPath").toString().isEmpty())
         args << file.value("oldPath").toString();
     const QString repo = m_currentPath;
@@ -1343,7 +1354,9 @@ void Backend::discard(const QVariantList &changes) {
         const QVariantMap change = entry.toMap();
         const QString path = change.value("path").toString();
         const QString file = QDir(m_currentPath).absoluteFilePath(path);
-        if (QFileInfo::exists(file) && !m_trash(file)) {
+        // A broken symlink is there too, though exists() follows it.
+        const QFileInfo info(file);
+        if ((info.exists() || info.isSymLink()) && !m_trash(file)) {
             kept << path;
             continue;
         }
@@ -1432,7 +1445,7 @@ void Backend::commit(const QString &summary, const QString &description) {
 void Backend::fetch() {
     QStringList args{"fetch", "--prune"};
     if (!m_remote.isEmpty())
-        args << m_remote;
+        args << "--" << m_remote;
     action("fetch", args);
 }
 
@@ -1442,7 +1455,7 @@ void Backend::pull() {
 
 void Backend::push() {
     if (m_upstream.isEmpty() && !m_remote.isEmpty())
-        action("push", {"push", "--set-upstream", m_remote, "HEAD"});
+        action("push", {"push", "--set-upstream", "--", m_remote, "HEAD"});
     else
         action("push", {"push"});
 }

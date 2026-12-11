@@ -27,6 +27,7 @@ Basic.TextField {
         Behavior on border.color { ColorAnimation { duration: 110 } }
 
         Text {
+            textFormat: Text.PlainText
             visible: root.glyph !== ""
             anchors.left: parent.left
             anchors.leftMargin: 10

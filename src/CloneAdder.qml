@@ -78,6 +78,7 @@ ColumnLayout {
             ToolTip.delay: 600
         }
         Label {
+            textFormat: Text.PlainText
             text: "/"
             font.pixelSize: 14
             color: root.muted
@@ -117,6 +118,7 @@ ColumnLayout {
         visible: backend.roots.length > 0
         spacing: 6
         Label {
+            textFormat: Text.PlainText
             height: 24
             verticalAlignment: Text.AlignVCenter
             rightPadding: 2
@@ -145,6 +147,7 @@ ColumnLayout {
                     anchors.centerIn: parent
                     spacing: 5
                     Label {
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: ""
                         font.family: "JetBrainsMono Nerd Font"
@@ -153,6 +156,7 @@ ColumnLayout {
                     }
                     Label {
                         id: chipLabel
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: chip.modelData.split("/").pop() || chip.modelData
                         font.pixelSize: 12
@@ -181,6 +185,7 @@ ColumnLayout {
         spacing: 2
         visible: !backend.cloning && error.text === "" && url.text.trim() !== ""
         Label {
+            textFormat: Text.PlainText
             objectName: "clonePlan"
             Layout.fillWidth: true
             text: root.plan.problem !== "" ? root.plan.problem : qsTr("Clones into %1").arg(root.plan.target)
@@ -189,6 +194,7 @@ ColumnLayout {
             color: root.plan.problem !== "" ? root.muted : Format.fg(theme)
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             visible: root.plan.problem === "" && root.plan.addsFolder
             text: qsTr("Cleartree will look for repositories in %1 from now on.").arg(root.plan.location)
@@ -211,6 +217,7 @@ ColumnLayout {
             Material.accent: theme.accent
         }
         Label {
+            textFormat: Text.PlainText
             objectName: "cloneProgress"
             Layout.fillWidth: true
             text: backend.cloneProgress !== "" ? backend.cloneProgress : qsTr("Cloning…")
@@ -222,6 +229,7 @@ ColumnLayout {
 
     Label {
         id: error
+        textFormat: Text.PlainText
         objectName: "cloneError"
         Layout.fillWidth: true
         visible: text !== ""
@@ -258,6 +266,7 @@ ColumnLayout {
             // A highlighted Material button ignores Material.foreground, so
             // its caption is drawn here to read on any accent.
             contentItem: Label {
+                textFormat: Text.PlainText
                 text: cloneButton.text
                 font.pixelSize: 13
                 font.bold: true

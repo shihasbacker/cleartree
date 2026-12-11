@@ -19,6 +19,7 @@ Rectangle {
     border.width: 1
 
     Label {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         text: root.status
         color: root.tone

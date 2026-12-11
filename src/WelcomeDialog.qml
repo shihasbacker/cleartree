@@ -33,6 +33,7 @@ Popup {
             radius: 28
             color: Format.tint(theme.accent, theme.light ? 0.14 : 0.18)
             Label {
+                textFormat: Text.PlainText
                 anchors.centerIn: parent
                 text: ""
                 font.family: "JetBrainsMono Nerd Font"
@@ -41,6 +42,7 @@ Popup {
             }
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             text: qsTr("Welcome to Cleartree")
@@ -49,6 +51,7 @@ Popup {
             color: Format.fg(theme)
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
             text: qsTr("Pick a folder that holds your git repositories, or clone one from its URL. Cleartree lists the ones on GitHub, and can show the others too. You can add more folders later in Settings.")
@@ -76,6 +79,7 @@ Popup {
             Layout.topMargin: 2
             spacing: 12
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: qsTr("Appearance")
                 font.pixelSize: 12

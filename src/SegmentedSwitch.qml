@@ -46,6 +46,7 @@ Rectangle {
                     anchors.centerIn: parent
                     spacing: root.compact ? 6 : 7
                     Label {
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: segment.modelData.glyph
                         font.family: "JetBrainsMono Nerd Font"
@@ -53,6 +54,7 @@ Rectangle {
                         color: segment.chosen ? theme.accent : Format.muted(theme)
                     }
                     Label {
+                        textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: segment.modelData.label
                         font.pixelSize: root.compact ? 12 : 13

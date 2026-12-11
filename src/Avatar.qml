@@ -24,6 +24,7 @@ Rectangle {
     border.color: Format.tint(tone, theme.light ? 0.34 : 0.36)
 
     Label {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         text: root.name.trim().charAt(0).toUpperCase()
         color: root.tone

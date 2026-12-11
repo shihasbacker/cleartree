@@ -61,6 +61,7 @@ Item {
                     status: root.status || "M"
                 }
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     visible: root.oldPath !== ""
                     text: root.oldPath + "  →  " + root.path
@@ -74,6 +75,7 @@ Item {
                     visible: root.oldPath === ""
                     clip: true
                     Label {
+                        textFormat: Text.PlainText
                         visible: root.slash >= 0
                         text: root.slash >= 0 ? root.path.substring(0, root.slash + 1) : ""
                         color: root.muted
@@ -81,6 +83,7 @@ Item {
                         font.pixelSize: 12
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: root.path.substring(root.slash + 1)
                         color: Format.fg(theme)
                         font.family: "monospace"
@@ -89,6 +92,7 @@ Item {
                     }
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: root.added > 0
                     text: "+" + root.added
                     color: root.addedColor
@@ -97,6 +101,7 @@ Item {
                     font.bold: true
                 }
                 Label {
+                    textFormat: Text.PlainText
                     visible: root.removed > 0
                     text: "−" + root.removed
                     color: root.removedColor
@@ -136,6 +141,7 @@ Item {
             color: Format.tint(theme.colors.yellow || theme.accent, 0.10)
             Label {
                 id: largeNote
+                textFormat: Text.PlainText
                 anchors.fill: parent
                 anchors.leftMargin: 14
                 anchors.rightMargin: 14
@@ -208,6 +214,7 @@ Item {
 
                     // Hunk marker in the gutter instead of empty numbers.
                     Label {
+                        textFormat: Text.PlainText
                         visible: diffRow.isHunk
                         anchors.centerIn: parent
                         text: "⋯"
@@ -219,6 +226,7 @@ Item {
                         visible: !diffRow.isHunk
                         height: parent.height
                         Label {
+                            textFormat: Text.PlainText
                             width: 44
                             rightPadding: 8
                             topPadding: 2
@@ -230,6 +238,7 @@ Item {
                             font.pixelSize: 11
                         }
                         Label {
+                            textFormat: Text.PlainText
                             width: 44
                             rightPadding: 8
                             topPadding: 2
@@ -255,6 +264,7 @@ Item {
 
                 Label {
                     id: sign
+                    textFormat: Text.PlainText
                     anchors.left: gutter.right
                     width: 22
                     topPadding: 1
@@ -286,6 +296,7 @@ Item {
     }
 
     Label {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         width: parent.width - 64
         horizontalAlignment: Text.AlignHCenter

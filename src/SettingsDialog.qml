@@ -34,6 +34,7 @@ Dialog {
         LayoutMirroring.childrenInherit: true
 
         Label {
+            textFormat: Text.PlainText
             text: qsTr("Appearance").toUpperCase()
             font.pixelSize: 10
             font.bold: true
@@ -45,6 +46,7 @@ Dialog {
             Layout.fillWidth: true
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: !theme.omarchy ? (theme.mode === "system" ? qsTr("Follows your system's light or dark setting.")
                                                             : qsTr("Uses Cleartree's own colors."))
@@ -58,6 +60,7 @@ Dialog {
         Item { implicitHeight: 6 }
 
         Label {
+            textFormat: Text.PlainText
             text: qsTr("Repository folders").toUpperCase()
             font.pixelSize: 10
             font.bold: true
@@ -65,6 +68,7 @@ Dialog {
             color: root.muted
         }
         Label {
+            textFormat: Text.PlainText
             Layout.fillWidth: true
             text: qsTr("Cleartree looks for repositories inside these folders.")
             wrapMode: Text.Wrap
@@ -111,12 +115,14 @@ Dialog {
                         anchors.rightMargin: 6
                         spacing: 10
                         Label {
+                            textFormat: Text.PlainText
                             text: ""
                             font.family: "JetBrainsMono Nerd Font"
                             font.pixelSize: 14
                             color: root.muted
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: folderRow.modelData
                             font.pixelSize: 13
@@ -141,6 +147,7 @@ Dialog {
                 }
 
                 Label {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     visible: folders.count === 0
                     text: qsTr("No folders yet. Add one below.")

@@ -71,6 +71,7 @@ ColumnLayout {
             // A highlighted Material button ignores Material.foreground, so
             // its caption is drawn here to read on any accent.
             contentItem: Label {
+                textFormat: Text.PlainText
                 text: browse.text
                 font.pixelSize: 13
                 font.bold: root.browseFirst
@@ -82,6 +83,7 @@ ColumnLayout {
     }
     Label {
         id: error
+        textFormat: Text.PlainText
         Layout.fillWidth: true
         visible: text !== ""
         font.pixelSize: 12

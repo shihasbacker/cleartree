@@ -81,6 +81,7 @@ Rectangle {
 
             Label {
                 id: dirLabel
+                textFormat: Text.PlainText
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 visible: pathArea.dirWidth > 0
@@ -92,6 +93,7 @@ Rectangle {
             }
             Label {
                 id: nameLabel
+                textFormat: Text.PlainText
                 anchors.left: dirLabel.visible ? dirLabel.right : parent.left
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.max(0, pathArea.width - pathArea.dirWidth)

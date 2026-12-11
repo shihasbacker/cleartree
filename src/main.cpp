@@ -12,6 +12,7 @@
 #include <QUrl>
 
 #include "backend.h"
+#include "offline.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -40,7 +41,9 @@ int main(int argc, char *argv[]) {
     if (!arguments.isEmpty() && QFileInfo(arguments.constFirst()).isDir())
         backend.openRepository(QFileInfo(arguments.constFirst()).absoluteFilePath());
 
+    OfflineNetworkFactory offline;
     QQmlApplicationEngine engine;
+    engine.setNetworkAccessManagerFactory(&offline);
     QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
     engine.rootContext()->setContextProperty("translator", &translator);
     engine.rootContext()->setContextProperty("theme", &theme);

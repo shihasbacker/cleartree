@@ -18,6 +18,7 @@ Rectangle {
 
     Label {
         id: label
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         text: root.text
         color: root.tone

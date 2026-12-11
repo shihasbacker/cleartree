@@ -43,6 +43,7 @@ Rectangle {
         opacity: root.enabled ? 1.0 : 0.45
 
         Label {
+            textFormat: Text.PlainText
             text: root.glyph
             font.family: "JetBrainsMono Nerd Font"
             font.pixelSize: 17
@@ -53,6 +54,7 @@ Rectangle {
             Layout.fillWidth: true
             spacing: 2
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: root.caption
                 font.pixelSize: 11
@@ -63,6 +65,7 @@ Rectangle {
                 Layout.fillWidth: true
                 spacing: 6
                 Label {
+                    textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: root.value
                     font.pixelSize: 13
@@ -83,6 +86,7 @@ Rectangle {
             }
         }
         Label {
+            textFormat: Text.PlainText
             visible: root.dropdown
             text: root.open ? "▴" : "▾"
             font.pixelSize: 11

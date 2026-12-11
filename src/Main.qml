@@ -293,6 +293,7 @@ ApplicationWindow {
                         color: win.line
                     }
                     Label {
+                        textFormat: Text.PlainText
                         anchors.centerIn: parent
                         text: "\uf423"
                         font.family: "JetBrainsMono Nerd Font"
@@ -377,6 +378,7 @@ ApplicationWindow {
                                         spacing: 6
                                         anchors.centerIn: parent
                                         Label {
+                                            textFormat: Text.PlainText
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: qsTr("Changes")
                                             font.pixelSize: 13
@@ -407,6 +409,7 @@ ApplicationWindow {
                                     }
                                 }
                                 contentItem: Label {
+                                    textFormat: Text.PlainText
                                     text: qsTr("History")
                                     font.pixelSize: 13
                                     font.bold: historyTab.checked
@@ -469,6 +472,7 @@ ApplicationWindow {
                                                              : "Ctrl+P"
 
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.alignment: Qt.AlignHCenter
                                 text: noChanges.noRepo ? "\uf401"
                                     : win.remoteAction === "push" || win.remoteAction === "publish" ? "\uf40a"
@@ -479,6 +483,7 @@ ApplicationWindow {
                                 color: noChanges.pending ? theme.accent : Format.subtle(theme)
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 Layout.topMargin: 18
                                 horizontalAlignment: Text.AlignHCenter
@@ -489,6 +494,7 @@ ApplicationWindow {
                                 wrapMode: Text.Wrap
                             }
                             Label {
+                                textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 Layout.topMargin: 6
                                 horizontalAlignment: Text.AlignHCenter
@@ -541,6 +547,7 @@ ApplicationWindow {
                                         border.color: Format.border(theme)
                                         Label {
                                             id: key
+                                            textFormat: Text.PlainText
                                             anchors.centerIn: parent
                                             text: parent.modelData
                                             font.pixelSize: 11
@@ -604,6 +611,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         spacing: 4
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             visible: text !== ""
                             text: win.hint(backend.error)
@@ -613,6 +621,7 @@ ApplicationWindow {
                             wrapMode: Text.Wrap
                         }
                         Label {
+                            textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: backend.error
                             font.family: "monospace"
@@ -696,6 +705,7 @@ ApplicationWindow {
                 onAccepted: if (text.trim() !== "") newBranch.accept()
             }
             Label {
+                textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: qsTr("Starts from %1, and switches to it.").arg(backend.detached ? "HEAD" : backend.branch)
                 color: win.muted
@@ -767,6 +777,7 @@ ApplicationWindow {
         onClosed: action = null
 
         Label {
+            textFormat: Text.PlainText
             LayoutMirroring.enabled: win.rightToLeft
             width: confirm.availableWidth
             text: confirm.message
@@ -846,6 +857,7 @@ ApplicationWindow {
                             border.color: Format.inputBorder(theme)
                             Label {
                                 id: keyLabel
+                                textFormat: Text.PlainText
                                 anchors.centerIn: parent
                                 text: modelData.keys
                                 color: theme.accent
@@ -856,6 +868,7 @@ ApplicationWindow {
                         }
                     }
                     Label {
+                        textFormat: Text.PlainText
                         text: modelData.action
                         font.pixelSize: 13
                         color: Format.fg(theme)

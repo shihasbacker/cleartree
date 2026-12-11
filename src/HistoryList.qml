@@ -67,6 +67,7 @@ Item {
                     Layout.fillWidth: true
                     spacing: 6
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: row.modelData.summary
                         elide: Text.ElideRight
@@ -91,6 +92,7 @@ Item {
                         name: row.modelData.author
                     }
                     Label {
+                        textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: qsTr("%1 · %2").arg(row.modelData.author)
                                              .arg(Format.relative(row.modelData.time, root.now, translator.language))
@@ -111,6 +113,7 @@ Item {
         }
 
         Label {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             width: parent.width - 48
             horizontalAlignment: Text.AlignHCenter
