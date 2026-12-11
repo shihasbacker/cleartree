@@ -1,11 +1,11 @@
 [Desktop Entry]
 Type=Application
-Name=Branchyard
+Name=Cleartree
 Comment=See your git repositories' changes, history, branches and worktrees
 Comment[da]=Se dine git-repositories' ændringer, historik, grene og worktrees
-Exec=branchyard %f
-Icon=branchyard
+Exec=cleartree %f
+Icon=cleartree
 Terminal=false
 Categories=Development;RevisionControl;
 Keywords=git;branch;commit;diff;worktree;
-StartupWMClass=branchyard
+StartupWMClass=cleartree

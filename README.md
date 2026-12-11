@@ -1,4 +1,4 @@
-# Branchyard
+# Cleartree
 
 A window onto your git repositories, laid out like GitHub Desktop: pick a
 repository and a branch across the top, see what changed on the left, and
@@ -23,14 +23,14 @@ beside it.
   whichever comes next, and says when the repository last fetched.
 
 Drag the lines between the toolbar buttons and between the panes to resize
-them; Branchyard remembers where they were.
+them; Cleartree remembers where they were.
 
-Branchyard runs your own `git`, so SSH keys, `~/.ssh/config`, credential
+Cleartree runs your own `git`, so SSH keys, `~/.ssh/config`, credential
 helpers and hooks work exactly as they do in a terminal. Git is never left
 waiting for a password: a remote that asks for one fails with a note to sign
 in once from a terminal.
 
-`branchyard <folder>` opens that repository; otherwise it opens the last one.
+`cleartree <folder>` opens that repository; otherwise it opens the last one.
 
 ## Shortcuts
 

@@ -37,7 +37,7 @@ const QList<QStringList> &aliases() {
     return aliases;
 }
 
-// Branchyard's own palettes, for a forced mode the Omarchy theme doesn't match.
+// Cleartree's own palettes, for a forced mode the Omarchy theme doesn't match.
 const QHash<QString, QColor> &builtInColors(bool light) {
     static const QHash<QString, QColor> dark{
         {"accent", QColor("#4493f8")},  {"background", QColor("#0d1117")}, {"foreground", QColor("#e6edf3")},
@@ -123,7 +123,7 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     if (!events.isEmpty())
         m_events.connectToServer(events, QIODevice::ReadOnly);
     if (directory.isEmpty()) {
-        m_modePath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/branchyard/appearance";
+        m_modePath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/cleartree/appearance";
         QFile saved(m_modePath);
         if (saved.open(QIODevice::ReadOnly)) {
             const QString mode = QString::fromUtf8(saved.readAll()).trimmed();

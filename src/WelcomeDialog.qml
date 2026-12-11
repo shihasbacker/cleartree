@@ -42,7 +42,7 @@ Popup {
         Label {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
-            text: qsTr("Welcome to Branchyard")
+            text: qsTr("Welcome to Cleartree")
             font.pixelSize: 20
             font.bold: true
             color: Format.fg(theme)
@@ -50,7 +50,7 @@ Popup {
         Label {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
-            text: qsTr("Pick a folder that holds your git repositories. Branchyard lists the ones on GitHub, and can show the others too. You can add more folders later in Settings.")
+            text: qsTr("Pick a folder that holds your git repositories. Cleartree lists the ones on GitHub, and can show the others too. You can add more folders later in Settings.")
             wrapMode: Text.Wrap
             font.pixelSize: 13
             lineHeight: 1.25

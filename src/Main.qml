@@ -12,7 +12,7 @@ ApplicationWindow {
     minimumWidth: 900
     minimumHeight: 520
     visible: true
-    title: backend.currentName !== "" ? backend.currentName + " — Branchyard" : "Branchyard"
+    title: backend.currentName !== "" ? backend.currentName + " — Cleartree" : "Cleartree"
     color: theme.background
 
     Material.theme: theme.light ? Material.Light : Material.Dark
@@ -29,7 +29,7 @@ ApplicationWindow {
     // Where the dividers were dragged to, kept for the next launch.
     Settings {
         id: layout
-        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/branchyard/layout.conf"
+        location: StandardPaths.writableLocation(StandardPaths.GenericConfigLocation) + "/cleartree/layout.conf"
         category: "layout"
         property var toolbar
         property var panes
@@ -97,7 +97,7 @@ ApplicationWindow {
     // Git's own error, and what to do about the common ones.
     function hint(error) {
         if (error.indexOf("terminal prompts disabled") >= 0 || error.indexOf("could not read Username") >= 0)
-            return qsTr("This remote asks for a username and password. Sign in once from a terminal, and Branchyard uses the saved credentials after that.")
+            return qsTr("This remote asks for a username and password. Sign in once from a terminal, and Cleartree uses the saved credentials after that.")
         if (error.indexOf("Permission denied (publickey") >= 0 || error.indexOf("Host key verification failed") >= 0)
             return qsTr("SSH didn't accept your key for this remote. Check ~/.ssh/config, or connect once from a terminal to trust the host.")
         if (error.indexOf("Please tell me who you are") >= 0)

@@ -13,8 +13,8 @@
 
 class FilePicker;
 
-// Everything Branchyard knows about the user's repositories, and every git
-// command it runs. Git itself does the work: Branchyard runs the git the user
+// Everything Cleartree knows about the user's repositories, and every git
+// command it runs. Git itself does the work: Cleartree runs the git the user
 // already has, asynchronously, so their SSH keys, credentials, hooks and
 // worktrees behave exactly as they do in a terminal.
 class Backend : public QObject {

@@ -103,7 +103,7 @@ Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject 
       m_trash([](const QString &path) { return QFile::moveToTrash(path); }) {
     if (m_settingsPath.isEmpty())
         m_settingsPath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
-                         + "/branchyard/settings.json";
+                         + "/cleartree/settings.json";
 
     QFile settings(m_settingsPath);
     if (settings.open(QIODevice::ReadOnly)) {

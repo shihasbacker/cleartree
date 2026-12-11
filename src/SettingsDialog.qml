@@ -40,7 +40,7 @@ Dialog {
         Label {
             Layout.fillWidth: true
             text: theme.mode === "system" ? qsTr("Follows your Omarchy theme.")
-                                          : qsTr("Uses your Omarchy theme when it matches, and Branchyard's own colors otherwise.")
+                                          : qsTr("Uses your Omarchy theme when it matches, and Cleartree's own colors otherwise.")
             wrapMode: Text.Wrap
             font.pixelSize: 12
             color: root.muted
@@ -57,7 +57,7 @@ Dialog {
         }
         Label {
             Layout.fillWidth: true
-            text: qsTr("Branchyard looks for repositories inside these folders.")
+            text: qsTr("Cleartree looks for repositories inside these folders.")
             wrapMode: Text.Wrap
             font.pixelSize: 12
             color: root.muted

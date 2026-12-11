@@ -14,7 +14,7 @@
 namespace {
 
 QString portalToken() {
-    return QStringLiteral("branchyard_%1").arg(QRandomGenerator::global()->generate());
+    return QStringLiteral("cleartree_%1").arg(QRandomGenerator::global()->generate());
 }
 
 QByteArray portalPathBytes(const QString &path) {

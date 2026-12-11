@@ -219,7 +219,7 @@ public:
     }
 };
 
-class BranchyardTests : public QObject {
+class CleartreeTests : public QObject {
     Q_OBJECT
 
 private slots:
@@ -1099,5 +1099,5 @@ private:
     QTemporaryDir m_home;
 };
 
-QTEST_MAIN(BranchyardTests)
-#include "branchyard_tests.moc"
+QTEST_MAIN(CleartreeTests)
+#include "cleartree_tests.moc"

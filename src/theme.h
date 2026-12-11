@@ -21,7 +21,7 @@ class Theme : public QObject {
     Q_PROPERTY(bool light READ light NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
     // "system" follows the Omarchy theme; "light" and "dark" keep it only
-    // while it matches, and use Branchyard's own palette otherwise.
+    // while it matches, and use Cleartree's own palette otherwise.
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY changed)
 
 public:

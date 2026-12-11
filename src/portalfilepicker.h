@@ -6,7 +6,7 @@
 
 class QDBusPendingCallWatcher;
 
-// The folder chooser of xdg-desktop-portal, so Branchyard gets the same
+// The folder chooser of xdg-desktop-portal, so Cleartree gets the same
 // dialog as the rest of the desktop rather than Qt's own.
 class PortalFilePicker : public FilePicker {
     Q_OBJECT

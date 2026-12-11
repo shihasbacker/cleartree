@@ -1,4 +1,4 @@
-// branchyard — a window onto your git repositories: changes, history and branches.
+// cleartree — a window onto your git repositories: changes, history and branches.
 
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -17,14 +17,14 @@
 
 int main(int argc, char *argv[]) {
     QGuiApplication app(argc, argv);
-    app.setApplicationName("branchyard");
+    app.setApplicationName("cleartree");
     app.setApplicationVersion("0.1.0");
 
-    // Matches the window to branchyard.desktop, so the compositor (Wayland app_id)
+    // Matches the window to cleartree.desktop, so the compositor (Wayland app_id)
     // and the launcher pick up the installed icon. The compiled-in copy covers
     // a run from build/, and needs qt6-svg's icon engine.
-    app.setDesktopFileName("branchyard");
-    app.setWindowIcon(QIcon::fromTheme("branchyard", QIcon(":/branchyard.svg")));
+    app.setDesktopFileName("cleartree");
+    app.setWindowIcon(QIcon::fromTheme("cleartree", QIcon(":/cleartree.svg")));
 
     QQuickStyle::setStyle("Material");
 
@@ -34,7 +34,7 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
-    // `branchyard <folder>` opens that repository; otherwise the last one.
+    // `cleartree <folder>` opens that repository; otherwise the last one.
     Backend backend;
     const QStringList arguments = app.arguments().mid(1);
     if (!arguments.isEmpty() && QFileInfo(arguments.constFirst()).isDir())
