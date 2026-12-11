@@ -2,8 +2,9 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "Format.js" as Format
 
-// One of the three segments across the top: an icon, a small caption above
+// One of the toolbar segments across the top: an icon, a small caption above
 // a bold value, and a caret when it opens a list.
 Rectangle {
     id: root
@@ -12,47 +13,81 @@ Rectangle {
     property string value
     property bool dropdown: true
     property bool open: false
+    property bool busy: false
+    property int ahead: 0
+    property int behind: 0
     signal clicked()
 
-    implicitHeight: 56
+    implicitHeight: 54
     color: open ? theme.background
-         : area.containsMouse ? (theme.colors.lighter_background || theme.colors.selection)
+         : area.containsMouse ? Format.hover(theme)
          : "transparent"
+
+    Behavior on color { ColorAnimation { duration: 110 } }
+
+    // Crisp bottom accent bar while this segment's dropdown is open.
+    Rectangle {
+        visible: root.open
+        anchors.bottom: parent.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: 2
+        color: theme.accent
+    }
 
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 16
-        anchors.rightMargin: 14
+        anchors.rightMargin: 16
         spacing: 12
+        opacity: root.enabled ? 1.0 : 0.45
 
         Label {
             text: root.glyph
             font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 18
-            color: theme.colors.dark_foreground || theme.foreground
+            font.pixelSize: 17
+            color: root.open || root.busy ? theme.accent : Format.muted(theme)
+            Layout.alignment: Qt.AlignVCenter
         }
         ColumnLayout {
             Layout.fillWidth: true
-            spacing: 1
+            spacing: 2
             Label {
                 Layout.fillWidth: true
                 text: root.caption
                 font.pixelSize: 11
-                color: theme.colors.dark_foreground || theme.foreground
+                color: Format.muted(theme)
                 elide: Text.ElideRight
             }
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                text: root.value
-                font.pixelSize: 14
-                font.bold: true
-                elide: Text.ElideRight
+                spacing: 6
+                Label {
+                    Layout.fillWidth: true
+                    text: root.value
+                    font.pixelSize: 13
+                    font.bold: true
+                    color: Format.fg(theme)
+                    elide: Text.ElideRight
+                }
+                Pill {
+                    visible: root.behind > 0
+                    text: "↓" + root.behind
+                    tone: theme.colors.blue || theme.accent
+                }
+                Pill {
+                    visible: root.ahead > 0
+                    text: "↑" + root.ahead
+                    tone: theme.colors.green || theme.accent
+                }
             }
         }
         Label {
             visible: root.dropdown
             text: root.open ? "▴" : "▾"
-            color: theme.colors.dark_foreground || theme.foreground
+            font.pixelSize: 11
+            color: root.open ? theme.accent : Format.muted(theme)
+            Layout.alignment: Qt.AlignVCenter
         }
     }
 
@@ -60,7 +95,7 @@ Rectangle {
         id: area
         anchors.fill: parent
         hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
+        cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: root.clicked()
     }
 }

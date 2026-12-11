@@ -1,8 +1,8 @@
 import QtQuick
 import QtQuick.Controls
+import "Format.js" as Format
 
-// How a file changed, as a small colored letter: M, A, D, R, or U for a
-// conflict.
+// How a file changed, as a soft tinted badge: M, A, D, R, or U for a conflict.
 Rectangle {
     id: root
     property string status: "M"
@@ -14,15 +14,15 @@ Rectangle {
     implicitWidth: 18
     implicitHeight: 18
     radius: Math.min(4, theme.radius)
-    color: "transparent"
-    border.color: tone
+    color: Format.tint(tone, theme.light ? 0.16 : 0.15)
+    border.color: Format.tint(tone, theme.light ? 0.45 : 0.42)
     border.width: 1
 
     Label {
         anchors.centerIn: parent
         text: root.status
         color: root.tone
-        font.pixelSize: 11
+        font.pixelSize: 10
         font.bold: true
     }
 }

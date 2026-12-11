@@ -12,7 +12,7 @@ Popup {
     focus: true
     // Entries from backend.repositories: the main one and its worktrees.
     property var worktrees: []
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
+    readonly property color muted: Format.muted(theme)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
     property int highlighted: 0
 
@@ -75,8 +75,8 @@ Popup {
                 readonly property bool open: modelData.path === backend.currentPath
                 width: ListView.view.width
                 height: 48
-                radius: Math.min(4, theme.radius)
-                color: index === root.highlighted ? (theme.colors.selection || theme.background) : "transparent"
+                radius: Math.min(5, theme.radius)
+                color: index === root.highlighted ? Format.selected(theme) : "transparent"
 
                 Rectangle {
                     visible: row.open
@@ -104,6 +104,8 @@ Popup {
                             Layout.fillWidth: true
                             text: row.modelData.worktree ? row.modelData.name : qsTr("Main worktree")
                             font.bold: row.open
+                            font.pixelSize: 13
+                            color: row.open || row.index === root.highlighted ? Format.fg(theme) : theme.foreground
                             elide: Text.ElideRight
                         }
                         Label {

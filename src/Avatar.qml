@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import "Format.js" as Format
 
 // An author's initial on a color picked from their name, so the same
 // person always looks the same.
@@ -15,16 +16,18 @@ Rectangle {
         return tones[hash % tones.length] || theme.accent
     }
 
-    implicitWidth: 26
-    implicitHeight: 26
+    implicitWidth: 20
+    implicitHeight: 20
     radius: width / 2
-    color: Qt.rgba(tone.r, tone.g, tone.b, 0.22)
+    color: Format.tint(tone, theme.light ? 0.18 : 0.22)
+    border.width: 1
+    border.color: Format.tint(tone, theme.light ? 0.34 : 0.36)
 
     Label {
         anchors.centerIn: parent
         text: root.name.trim().charAt(0).toUpperCase()
         color: root.tone
-        font.pixelSize: Math.round(root.width * 0.46)
+        font.pixelSize: Math.max(9, Math.round(root.width * 0.5))
         font.bold: true
     }
 }

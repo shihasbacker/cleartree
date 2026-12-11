@@ -12,6 +12,7 @@
 #include <QProcess>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QUrl>
 #include <QtConcurrent>
 #include <algorithm>
 #include <memory>
@@ -99,10 +100,6 @@ qint64 lastUsed(const QString &worktree) {
 Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject *parent)
     : QObject(parent), m_roots(roots), m_settingsPath(settingsPath),
       m_trash([](const QString &path) { return QFile::moveToTrash(path); }) {
-    if (m_roots.isEmpty()) {
-        const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        m_roots << (QFileInfo(documents).isDir() ? documents : QDir::homePath());
-    }
     if (m_settingsPath.isEmpty())
         m_settingsPath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
                          + "/branchyard/settings.json";
@@ -113,6 +110,18 @@ Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject 
         m_requestedPath = saved.value("last").toString();
         for (const QJsonValue &path : saved.value("pinned").toArray())
             m_pinned << path.toString();
+        // Folders the user chose win over the default, but not over folders
+        // passed in (tests).
+        if (saved.contains("folders")) {
+            m_rootsChosen = true;
+            if (m_roots.isEmpty())
+                for (const QJsonValue &path : saved.value("folders").toArray())
+                    m_roots << path.toString();
+        }
+    }
+    if (m_roots.isEmpty() && !m_rootsChosen) {
+        const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        m_roots << (QFileInfo(documents).isDir() ? documents : QDir::homePath());
     }
 
     // Many repositories report their status at nearly the same moment; the
@@ -124,6 +133,11 @@ Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject 
     connect(&m_scan, &QFutureWatcher<QVariantList>::finished, this, [this] {
         m_allRepositories = m_scan.result();
         m_scanning = false;
+        if (m_rescanAgain) {
+            m_rescanAgain = false;
+            rescan();
+            return;
+        }
         publishRepositories();
         emit scanningChanged();
         if (m_currentPath.isEmpty()) {
@@ -342,11 +356,41 @@ void Backend::setPinned(const QString &path, bool pinned) {
 }
 
 void Backend::rescan() {
-    if (m_scanning)
+    if (m_scanning) {
+        m_rescanAgain = true;
         return;
+    }
     m_scanning = true;
     emit scanningChanged();
     m_scan.setFuture(QtConcurrent::run(&Backend::scanRoots, m_roots));
+}
+
+bool Backend::addRoot(const QString &path) {
+    QString local = path.trimmed();
+    if (local.startsWith("file:"))
+        local = QUrl(local).toLocalFile();
+    if (local == "~" || local.startsWith("~/"))
+        local = QDir::homePath() + local.mid(1);
+    if (local.isEmpty() || !QFileInfo(local).isDir())
+        return false;
+    local = QDir::cleanPath(QFileInfo(local).absoluteFilePath());
+    if (m_roots.contains(local))
+        return false;
+    m_roots << local;
+    m_rootsChosen = true;
+    emit rootsChanged();
+    saveSettings();
+    rescan();
+    return true;
+}
+
+void Backend::removeRoot(const QString &path) {
+    if (!m_roots.removeAll(path))
+        return;
+    m_rootsChosen = true;
+    emit rootsChanged();
+    saveSettings();
+    rescan();
 }
 
 void Backend::refreshRepositoryStatuses() {
@@ -440,8 +484,10 @@ void Backend::saveSettings() const {
     QSaveFile file(m_settingsPath);
     file.setDirectWriteFallback(false);
     if (file.open(QIODevice::WriteOnly)) {
-        file.write(QJsonDocument(QJsonObject{{"last", m_currentPath}, {"pinned", QJsonArray::fromStringList(m_pinned)}})
-                       .toJson());
+        QJsonObject saved{{"last", m_currentPath}, {"pinned", QJsonArray::fromStringList(m_pinned)}};
+        if (m_rootsChosen)
+            saved.insert("folders", QJsonArray::fromStringList(m_roots));
+        file.write(QJsonDocument(saved).toJson());
         file.commit();
     }
 }

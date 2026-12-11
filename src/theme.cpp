@@ -7,6 +7,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <cmath>
 
@@ -34,6 +35,23 @@ const QList<QStringList> &aliases() {
         {"selection", "selection_background", "color8", "background"}, {"orange", "yellow"},
     };
     return aliases;
+}
+
+// Branchyard's own palettes, for a forced mode the Omarchy theme doesn't match.
+const QHash<QString, QColor> &builtInColors(bool light) {
+    static const QHash<QString, QColor> dark{
+        {"accent", QColor("#4493f8")},  {"background", QColor("#0d1117")}, {"foreground", QColor("#e6edf3")},
+        {"selection", QColor("#1f3a5f")}, {"muted", QColor("#7d8590")},    {"red", QColor("#f85149")},
+        {"green", QColor("#3fb950")},   {"yellow", QColor("#d29922")},     {"orange", QColor("#db6d28")},
+        {"blue", QColor("#4493f8")},    {"magenta", QColor("#ab7df8")},    {"cyan", QColor("#39c5cf")},
+    };
+    static const QHash<QString, QColor> bright{
+        {"accent", QColor("#0969da")},  {"background", QColor("#ffffff")}, {"foreground", QColor("#1f2328")},
+        {"selection", QColor("#ddf4ff")}, {"muted", QColor("#656d76")},    {"red", QColor("#cf222e")},
+        {"green", QColor("#1a7f37")},   {"yellow", QColor("#9a6700")},     {"orange", QColor("#bc4c00")},
+        {"blue", QColor("#0969da")},    {"magenta", QColor("#8250df")},    {"cyan", QColor("#1b7c83")},
+    };
+    return light ? bright : dark;
 }
 
 double luminance(const QColor &c) {
@@ -104,8 +122,46 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     });
     if (!events.isEmpty())
         m_events.connectToServer(events, QIODevice::ReadOnly);
+    if (directory.isEmpty()) {
+        m_modePath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + "/branchyard/appearance";
+        QFile saved(m_modePath);
+        if (saved.open(QIODevice::ReadOnly)) {
+            const QString mode = QString::fromUtf8(saved.readAll()).trimmed();
+            if (mode == "light" || mode == "dark")
+                m_mode = mode;
+        }
+    }
     refreshRounding();
     reload();
+}
+
+void Theme::setMode(const QString &mode) {
+    const QString next = mode == "light" || mode == "dark" ? mode : QStringLiteral("system");
+    if (next == m_mode)
+        return;
+    m_mode = next;
+    if (!m_modePath.isEmpty()) {
+        QDir().mkpath(QFileInfo(m_modePath).path());
+        QSaveFile file(m_modePath);
+        if (file.open(QIODevice::WriteOnly)) {
+            file.write(m_mode.toUtf8() + "\n");
+            file.commit();
+        }
+    }
+    apply();
+    emit changed();
+}
+
+// The palette the window shows: the Omarchy theme's, unless the mode asks
+// for the other brightness.
+void Theme::apply() {
+    if (m_mode == "system" || (m_mode == "light") == m_themeLight) {
+        m_colors = m_themeColors;
+        m_light = m_themeLight;
+    } else {
+        m_light = m_mode == "light";
+        m_colors = builtInColors(m_light);
+    }
 }
 
 Theme::~Theme() {
@@ -206,9 +262,11 @@ void Theme::reload() {
 
     const Palette palette = readThemeColors(m_directory + "/theme/colors.toml");
     const bool light = palette.colors.isEmpty() ? false : palette.light;
-    if (palette.colors != m_colors || light != m_light) {
-        m_colors = palette.colors;
-        m_light = light;
+    m_themeColors = palette.colors;
+    m_themeLight = light;
+    const auto colors = m_colors;
+    const bool wasLight = m_light;
+    apply();
+    if (colors != m_colors || wasLight != m_light)
         emit changed();
-    }
 }

@@ -17,8 +17,8 @@ Item {
     signal discardAllRequested()
     signal dropStashRequested(int index)
 
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
-    readonly property color line: theme.colors.selection || theme.background
+    readonly property color muted: Format.muted(theme)
+    readonly property color line: Format.border(theme)
     readonly property bool canCommit: summary.text.trim() !== "" && backend.includedCount > 0
                                       && backend.busy === "" && !backend.detached
 
@@ -42,14 +42,14 @@ Item {
         // Tick or untick everything at once.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 38
-            color: "transparent"
+            Layout.preferredHeight: 35
+            color: Format.panel(theme)
             visible: backend.changes.length > 0
 
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 14
-                anchors.rightMargin: 12
+                anchors.rightMargin: 10
                 spacing: 10
                 TickBox {
                     objectName: "tickAll"
@@ -61,7 +61,8 @@ Item {
                     Layout.fillWidth: true
                     text: qsTr("%Ln changed files", "", backend.changes.length)
                     color: root.muted
-                    font.pixelSize: 13
+                    font.pixelSize: 12
+                    font.weight: Font.Medium
                     elide: Text.ElideRight
                 }
                 Pill {
@@ -71,11 +72,11 @@ Item {
                 }
                 ToolButton {
                     objectName: "changesMenuButton"
-                    implicitWidth: 30
-                    implicitHeight: 30
+                    implicitWidth: 28
+                    implicitHeight: 28
                     focusPolicy: Qt.NoFocus
                     text: "⋯"
-                    font.pixelSize: 16
+                    font.pixelSize: 15
                     onClicked: allMenu.popup(this, 0, height)
                     ToolTip.visible: hovered
                     ToolTip.text: qsTr("Stash or discard every change")
@@ -210,8 +211,8 @@ Item {
                         readonly property bool selected: index === backend.selectedStash
                         width: ListView.view.width
                         height: 44
-                        color: selected ? (theme.colors.selection || theme.background)
-                             : stashArea.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.04)
+                        color: selected ? Format.selected(theme)
+                             : stashArea.containsMouse ? Format.hover(theme)
                              : "transparent"
                         Rectangle {
                             visible: stashRow.selected
@@ -263,8 +264,8 @@ Item {
         // The commit box.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: commitBox.implicitHeight + 28
-            color: theme.colors.dark_background || theme.background
+            Layout.preferredHeight: commitBox.implicitHeight + 24
+            color: Format.panel(theme)
 
             Rectangle {
                 width: parent.width
@@ -275,7 +276,7 @@ Item {
             ColumnLayout {
                 id: commitBox
                 anchors.fill: parent
-                anchors.margins: 14
+                anchors.margins: 12
                 spacing: 8
 
                 InputField {
@@ -289,26 +290,28 @@ Item {
                     id: description
                     objectName: "description"
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 84
+                    Layout.preferredHeight: 82
                     placeholderText: qsTr("Description")
                     wrapMode: TextEdit.Wrap
-                    font.pixelSize: 14
+                    font.pixelSize: 13
                     padding: 10
-                    color: theme.foreground
-                    placeholderTextColor: root.muted
+                    color: Format.fg(theme)
+                    placeholderTextColor: Format.subtle(theme)
                     selectionColor: theme.accent
                     selectedTextColor: theme.accentForeground
                     background: Rectangle {
                         radius: Math.min(6, theme.radius)
-                        color: theme.colors.lighter_background || theme.colors.selection || theme.background
-                        border.width: 1
-                        border.color: description.activeFocus ? theme.accent : root.line
+                        color: Format.inputBg(theme)
+                        border.width: description.activeFocus ? 1.5 : 1
+                        border.color: description.activeFocus ? theme.accent : Format.inputBorder(theme)
+                        Behavior on border.color { ColorAnimation { duration: 110 } }
                     }
                 }
                 Button {
                     id: commitButton
                     objectName: "commitButton"
                     Layout.fillWidth: true
+                    Layout.preferredHeight: 36
                     Layout.topMargin: 2
                     highlighted: true
                     enabled: root.canCommit
@@ -321,9 +324,19 @@ Item {
                           ? qsTr("Commit %Ln files to %1", "", backend.includedCount).arg(backend.branch)
                         : qsTr("Commit to %1").arg(backend.branch)
                     onClicked: root.commit()
+                    background: Rectangle {
+                        radius: Math.min(6, theme.radius)
+                        color: !commitButton.enabled ? Format.hover(theme)
+                             : commitButton.down ? Qt.darker(theme.accent, 1.12)
+                             : commitButton.hovered ? Qt.lighter(theme.accent, 1.07)
+                             : theme.accent
+                        border.width: commitButton.enabled ? 0 : 1
+                        border.color: Format.border(theme)
+                        Behavior on color { ColorAnimation { duration: 100 } }
+                    }
                     contentItem: Label {
                         text: commitButton.text
-                        font.pixelSize: 14
+                        font.pixelSize: 13
                         font.bold: true
                         color: commitButton.enabled ? theme.accentForeground : root.muted
                         horizontalAlignment: Text.AlignHCenter

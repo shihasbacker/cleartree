@@ -571,6 +571,55 @@ private slots:
         QTRY_VERIFY(again.repositories()[1].toMap().value("known").toBool());
     }
 
+    void foldersAreAddedRemovedAndRemembered() {
+        QTemporaryDir root;
+        const QString a = makeRepository(root.filePath("one/a"));
+        const QString b = makeRepository(root.filePath("two/b"));
+        {
+            Backend backend({root.filePath("one")}, root.filePath("settings.json"));
+            backend.setShowAll(true);
+            QTRY_VERIFY(!backend.scanning());
+            QCOMPARE(backend.repositories().size(), 1);
+
+            QSignalSpy roots(&backend, &Backend::rootsChanged);
+            QVERIFY(!backend.addRoot(root.filePath("missing")));
+            QVERIFY(!backend.addRoot(root.filePath("one")));
+            QVERIFY(backend.addRoot("file://" + root.filePath("two")));
+            QCOMPARE(roots.count(), 1);
+            QCOMPARE(backend.roots(), QStringList({root.filePath("one"), root.filePath("two")}));
+            QTRY_VERIFY(!backend.scanning() && backend.repositories().size() == 2);
+
+            backend.removeRoot(root.filePath("one"));
+            QCOMPARE(backend.roots(), QStringList({root.filePath("two")}));
+            QTRY_VERIFY(!backend.scanning() && backend.repositories().size() == 1);
+            QCOMPARE(backend.repositories()[0].toMap().value("path").toString(), b);
+        }
+        // Without folders passed in, the saved ones are searched.
+        Backend again({}, root.filePath("settings.json"));
+        QCOMPARE(again.roots(), QStringList({root.filePath("two")}));
+        Q_UNUSED(a);
+    }
+
+    void themeModeOverridesOnlyWhenItDiffers() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\nbackground = \"#101010\"\n"));
+        Theme theme(dir.path());
+        QCOMPARE(theme.mode(), QString("system"));
+        QVERIFY(!theme.light());
+
+        QSignalSpy changed(&theme, &Theme::changed);
+        theme.setMode("dark");
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        theme.setMode("light");
+        QVERIFY(theme.light());
+        QCOMPARE(theme.background(), QColor("#ffffff"));
+        theme.setMode("bogus");
+        QCOMPARE(theme.mode(), QString("system"));
+        QCOMPARE(theme.background(), QColor("#101010"));
+        QCOMPARE(changed.count(), 3);
+    }
+
     void themeFallsBack() {
         QTemporaryDir dir;
         Theme theme(dir.path());
@@ -823,9 +872,10 @@ private slots:
         window->contentItem()->forceActiveFocus();
 
         // The lines between the panes, and between the toolbar's buttons,
-        // move with the mouse.
-        const auto drag = [&](QQuickItem *pane, qreal by) {
-            const QPointF edge = pane->mapToScene(QPointF(pane->width() + 1, pane->height() / 2));
+        // move with the mouse — including several pixels to either side of the
+        // 1px line, without triggering the neighbouring toolbar button.
+        const auto drag = [&](QQuickItem *pane, qreal offset, qreal by) {
+            const QPointF edge = pane->mapToScene(QPointF(pane->width() + offset, pane->height() / 2));
             QTest::mouseMove(window, edge.toPoint());
             QTest::mousePress(window, Qt::LeftButton, {}, edge.toPoint());
             for (int step = 1; step <= 4; ++step)
@@ -834,12 +884,18 @@ private slots:
         };
         auto *leftPane = item(window->contentItem(), "leftPane");
         const qreal leftWidth = leftPane->width();
-        drag(leftPane, 60);
+        drag(leftPane, -5, 60);
         QTRY_COMPARE(leftPane->width(), leftWidth + 60);
+        drag(leftPane, 6, -30);
+        QTRY_COMPARE(leftPane->width(), leftWidth + 30);
         auto *repositoryButton = item(window->contentItem(), "repositoryButton");
         const qreal buttonWidth = repositoryButton->width();
-        drag(repositoryButton, -40);
+        drag(repositoryButton, -5, -40);
         QTRY_COMPARE(repositoryButton->width(), buttonWidth - 40);
+        drag(repositoryButton, 6, 20);
+        QTRY_COMPARE(repositoryButton->width(), buttonWidth - 20);
+        QVERIFY(!window->findChild<QObject *>("repositories")->property("opened").toBool());
+        QVERIFY(!window->findChild<QObject *>("branches")->property("opened").toBool());
 
         // Stashed changes wait above the commit box; picking one shows it on
         // the right, where it is restored.
@@ -879,11 +935,20 @@ private slots:
         QVERIFY(QFileInfo::exists(dir.filePath("trash/readme.md")));
         QTRY_VERIFY(!confirm->property("visible").toBool());
 
-        // History shows it.
+        // History shows it, and the divider between its file list and diff
+        // also grabs several pixels to either side of the line.
         QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
         auto *history = item(window->contentItem(), "historyList");
         QTRY_COMPARE(history->property("count").toInt(), 2);
         QTRY_COMPARE(item(window->contentItem(), "commitSummary")->property("text").toString(), QString("Greet again"));
+        auto *commitFiles = item(window->contentItem(), "commitFiles");
+        QVERIFY(commitFiles);
+        QTRY_VERIFY(commitFiles->width() > 0);
+        const qreal filesWidth = commitFiles->width();
+        drag(commitFiles, -5, 40);
+        QTRY_COMPARE(commitFiles->width(), filesWidth + 40);
+        drag(commitFiles, 6, -20);
+        QTRY_COMPARE(commitFiles->width(), filesWidth + 20);
 
         // The repository and branch lists open from the keyboard, and close on Escape.
         auto *repositories = window->findChild<QObject *>("repositories");
@@ -936,6 +1001,28 @@ private slots:
         // A Material popup animates out: `opened` drops at once, `visible` after.
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!help->property("visible").toBool());
+
+        // Settings opens from the gear and from Ctrl+,; it switches the look
+        // and lists the searched folders.
+        auto *settings = window->findChild<QObject *>("settings");
+        auto *gear = item(window->contentItem(), "settingsButton");
+        QVERIFY(gear && gear->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, gear->mapToScene(QPointF(gear->width() / 2, gear->height() / 2)).toPoint());
+        QTRY_VERIFY(settings->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!settings->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
+        QTRY_VERIFY(settings->property("opened").toBool());
+        auto *overlay = window->contentItem();
+        QTRY_COMPARE(item(overlay, "folderList")->property("count").toInt(), 1);
+        auto *light = item(overlay, "appearance-light");
+        QVERIFY(light);
+        QTRY_VERIFY(light->isVisible() && light->width() > 0);
+        QTest::mouseClick(window, Qt::LeftButton, {}, light->mapToScene(QPointF(light->width() / 2, light->height() / 2)).toPoint());
+        QTRY_COMPARE(theme.mode(), QString("light"));
+        QVERIFY(theme.light());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!settings->property("visible").toBool());
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

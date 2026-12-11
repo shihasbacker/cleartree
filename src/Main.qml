@@ -21,8 +21,8 @@ ApplicationWindow {
     Material.foreground: theme.foreground
 
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
-    readonly property color line: theme.colors.selection || theme.background
+    readonly property color muted: Format.muted(theme)
+    readonly property color line: Format.border(theme)
     // 0 is Changes, 1 is History.
     property int tab: 0
 
@@ -157,6 +157,7 @@ ApplicationWindow {
         enabled: backend.changes.length > 0 && backend.busy === ""
         onActivated: win.confirmDiscard([])
     }
+    Shortcut { sequence: "Ctrl+,"; onActivated: settings.opened ? settings.close() : settings.open() }
     Shortcut { sequence: "Ctrl+1"; onActivated: win.tab = 0 }
     Shortcut { sequence: "Ctrl+2"; onActivated: win.tab = 1 }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: backend.remote !== ""; onActivated: backend.fetch() }
@@ -190,14 +191,17 @@ ApplicationWindow {
             Rectangle {
                 id: toolbar
                 Layout.fillWidth: true
-                Layout.preferredHeight: 56
-                color: theme.colors.dark_background || theme.background
+                Layout.preferredHeight: 54
+                color: Format.chrome(theme)
 
                 // Drag the lines between the buttons to resize them.
                 SplitView {
                     id: toolbarSplit
                     objectName: "toolbarSplit"
-                    anchors.fill: parent
+                    anchors.left: parent.left
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    anchors.right: settingsButton.left
                     orientation: Qt.Horizontal
                     handle: PaneHandle {}
 
@@ -239,10 +243,13 @@ ApplicationWindow {
                     }
                     ToolbarButton {
                         objectName: "remoteButton"
-                        SplitView.preferredWidth: 240
+                        SplitView.preferredWidth: 250
                         SplitView.minimumWidth: 150
                         enabled: win.remoteAction !== "none"
                         dropdown: false
+                        busy: backend.busy === "fetch" || backend.busy === "pull" || backend.busy === "push"
+                        behind: backend.busy === "" && win.remoteAction === "pull" ? backend.behind : 0
+                        ahead: backend.busy === "" && (win.remoteAction === "pull" || win.remoteAction === "push") ? backend.ahead : 0
                         glyph: win.remoteAction === "push" || win.remoteAction === "publish" ? "↑"
                              : win.remoteAction === "pull" ? "↓" : "\uf46a"
                         value: {
@@ -253,9 +260,8 @@ ApplicationWindow {
                             switch (win.remoteAction) {
                             case "none": return qsTr("No remote")
                             case "publish": return qsTr("Publish branch")
-                            case "pull": return qsTr("Pull %1").arg(remote) + "  ↓" + backend.behind
-                                                + (backend.ahead > 0 ? " ↑" + backend.ahead : "")
-                            case "push": return qsTr("Push %1").arg(remote) + "  ↑" + backend.ahead
+                            case "pull": return qsTr("Pull %1").arg(remote)
+                            case "push": return qsTr("Push %1").arg(remote)
                             default: return qsTr("Fetch %1").arg(remote)
                             }
                         }
@@ -266,6 +272,42 @@ ApplicationWindow {
                         onClicked: win.runRemoteAction()
                     }
                     Item { SplitView.fillWidth: true }
+                }
+                // Settings, at the far end of the toolbar.
+                Rectangle {
+                    id: settingsButton
+                    objectName: "settingsButton"
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.bottom: parent.bottom
+                    width: 54
+                    color: settings.opened ? theme.background
+                         : settingsArea.containsMouse ? Format.hover(theme) : "transparent"
+                    Behavior on color { ColorAnimation { duration: 110 } }
+
+                    Rectangle {
+                        anchors.left: parent.left
+                        width: 1
+                        height: parent.height
+                        color: win.line
+                    }
+                    Label {
+                        anchors.centerIn: parent
+                        text: "\uf423"
+                        font.family: "JetBrainsMono Nerd Font"
+                        font.pixelSize: 17
+                        color: settings.opened || settingsArea.containsMouse ? theme.accent : Format.muted(theme)
+                    }
+                    MouseArea {
+                        id: settingsArea
+                        anchors.fill: parent
+                        hoverEnabled: true
+                        cursorShape: Qt.PointingHandCursor
+                        ToolTip.visible: containsMouse
+                        ToolTip.delay: 500
+                        ToolTip.text: qsTr("Settings")
+                        onClicked: settings.open()
+                    }
                 }
                 Rectangle {
                     anchors.bottom: parent.bottom
@@ -300,16 +342,77 @@ ApplicationWindow {
                             id: tabs
                             objectName: "tabs"
                             Layout.fillWidth: true
+                            Layout.preferredHeight: 38
                             currentIndex: win.tab
                             onCurrentIndexChanged: win.tab = currentIndex
-                            Material.background: theme.background
-                            TabButton {
-                                text: backend.changes.length > 0 ? qsTr("Changes (%1)").arg(backend.changes.length) : qsTr("Changes")
-                                focusPolicy: Qt.NoFocus
+                            background: Rectangle {
+                                color: Format.panel(theme)
+                                Rectangle {
+                                    anchors.bottom: parent.bottom
+                                    width: parent.width
+                                    height: 1
+                                    color: win.line
+                                }
                             }
                             TabButton {
-                                text: qsTr("History")
+                                id: changesTab
+                                height: 38
                                 focusPolicy: Qt.NoFocus
+                                background: Rectangle {
+                                    color: changesTab.hovered && !changesTab.checked ? Format.hover(theme) : "transparent"
+                                    Rectangle {
+                                        visible: changesTab.checked
+                                        anchors.bottom: parent.bottom
+                                        width: parent.width
+                                        height: 2
+                                        color: theme.accent
+                                    }
+                                }
+                                contentItem: Item {
+                                    implicitWidth: changesRow.implicitWidth
+                                    implicitHeight: changesRow.implicitHeight
+                                    Row {
+                                        id: changesRow
+                                        spacing: 6
+                                        anchors.centerIn: parent
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: qsTr("Changes")
+                                            font.pixelSize: 13
+                                            font.bold: changesTab.checked
+                                            color: changesTab.checked ? Format.fg(theme) : win.muted
+                                        }
+                                        Pill {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: backend.changes.length > 0
+                                            text: String(backend.changes.length)
+                                            tone: changesTab.checked ? theme.accent : win.muted
+                                        }
+                                    }
+                                }
+                            }
+                            TabButton {
+                                id: historyTab
+                                height: 38
+                                focusPolicy: Qt.NoFocus
+                                background: Rectangle {
+                                    color: historyTab.hovered && !historyTab.checked ? Format.hover(theme) : "transparent"
+                                    Rectangle {
+                                        visible: historyTab.checked
+                                        anchors.bottom: parent.bottom
+                                        width: parent.width
+                                        height: 2
+                                        color: theme.accent
+                                    }
+                                }
+                                contentItem: Label {
+                                    text: qsTr("History")
+                                    font.pixelSize: 13
+                                    font.bold: historyTab.checked
+                                    color: historyTab.checked ? Format.fg(theme) : win.muted
+                                    horizontalAlignment: Text.AlignHCenter
+                                    verticalAlignment: Text.AlignVCenter
+                                }
                             }
                         }
                         StackLayout {
@@ -350,23 +453,32 @@ ApplicationWindow {
                         ColumnLayout {
                             objectName: "noChanges"
                             anchors.centerIn: parent
-                            width: Math.min(parent.width - 64, 520)
+                            width: Math.min(parent.width - 64, 480)
                             visible: backend.changes.length === 0
                             spacing: 14
-                            Label {
+                            Rectangle {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: backend.currentPath === "" ? "\uf401" : "\uf058"
-                                font.family: "JetBrainsMono Nerd Font"
-                                font.pixelSize: 44
-                                color: win.muted
-                                opacity: 0.6
+                                implicitWidth: 64
+                                implicitHeight: 64
+                                radius: 32
+                                color: backend.currentPath === "" ? Format.hover(theme) : Format.tint(theme.accent, theme.light ? 0.12 : 0.14)
+                                border.width: 1
+                                border.color: backend.currentPath === "" ? win.line : Format.tint(theme.accent, 0.28)
+                                Label {
+                                    anchors.centerIn: parent
+                                    text: backend.currentPath === "" ? "\uf401" : "\uf058"
+                                    font.family: "JetBrainsMono Nerd Font"
+                                    font.pixelSize: 28
+                                    color: backend.currentPath === "" ? win.muted : theme.accent
+                                }
                             }
                             Label {
                                 Layout.fillWidth: true
                                 horizontalAlignment: Text.AlignHCenter
                                 text: backend.currentPath === "" ? qsTr("Pick a repository to start") : qsTr("No local changes")
-                                font.pixelSize: 22
+                                font.pixelSize: 20
                                 font.bold: true
+                                color: Format.fg(theme)
                                 wrapMode: Text.Wrap
                             }
                             Label {
@@ -374,6 +486,7 @@ ApplicationWindow {
                                 horizontalAlignment: Text.AlignHCenter
                                 visible: backend.currentPath !== ""
                                 wrapMode: Text.Wrap
+                                font.pixelSize: 13
                                 color: win.muted
                                 text: win.remoteAction === "push" ? qsTr("You have %Ln commits that %1 doesn't have yet.", "", backend.ahead).arg(backend.remote)
                                     : win.remoteAction === "pull" ? qsTr("%1 has %Ln commits you don't have yet.", "", backend.behind).arg(backend.remote)
@@ -384,11 +497,13 @@ ApplicationWindow {
                             Button {
                                 id: suggestion
                                 Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 4
                                 visible: backend.currentPath !== "" && win.remoteAction !== "none"
                                 enabled: backend.busy === ""
                                 highlighted: win.remoteAction !== "fetch"
                                 focusPolicy: Qt.NoFocus
                                 Material.roundedScale: theme.radius
+                                Material.elevation: 0
                                 text: win.remoteAction === "push" ? qsTr("Push %1").arg(backend.remote)
                                     : win.remoteAction === "pull" ? qsTr("Pull %1").arg(backend.remote)
                                     : win.remoteAction === "publish" ? qsTr("Publish branch")
@@ -396,18 +511,21 @@ ApplicationWindow {
                                 onClicked: win.runRemoteAction()
                                 contentItem: Label {
                                     text: suggestion.text
-                                    font: suggestion.font
-                                    color: suggestion.highlighted ? theme.accentForeground : theme.foreground
+                                    font.pixelSize: 13
+                                    font.bold: true
+                                    color: suggestion.highlighted ? theme.accentForeground : Format.fg(theme)
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
                                 }
                             }
                             Button {
                                 Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 4
                                 visible: backend.currentPath === ""
                                 text: qsTr("Choose a repository")
                                 focusPolicy: Qt.NoFocus
                                 Material.roundedScale: theme.radius
+                                Material.elevation: 0
                                 onClicked: repositories.open()
                             }
                         }
@@ -431,7 +549,20 @@ ApplicationWindow {
                 Layout.preferredHeight: errorContent.implicitHeight + 20
                 visible: backend.error !== ""
                 readonly property color tone: theme.colors.red || "#f7768e"
-                color: Qt.rgba(tone.r, tone.g, tone.b, 0.16)
+                color: Format.tint(tone, theme.light ? 0.12 : 0.14)
+
+                Rectangle {
+                    anchors.top: parent.top
+                    width: parent.width
+                    height: 1
+                    color: Format.tint(parent.tone, 0.45)
+                }
+                Rectangle {
+                    anchors.left: parent.left
+                    width: 3
+                    height: parent.height
+                    color: parent.tone
+                }
 
                 RowLayout {
                     id: errorContent
@@ -447,6 +578,8 @@ ApplicationWindow {
                             visible: text !== ""
                             text: win.hint(backend.error)
                             font.bold: true
+                            font.pixelSize: 13
+                            color: Format.fg(theme)
                             wrapMode: Text.Wrap
                         }
                         Label {
@@ -560,6 +693,13 @@ ApplicationWindow {
         }
     }
 
+    SettingsDialog {
+        id: settings
+        objectName: "settings"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(520, win.width - 48)
+    }
+
     // Asks before something that can't simply be undone. Escape says no.
     Dialog {
         id: confirm
@@ -635,20 +775,41 @@ ApplicationWindow {
                     { keys: "Ctrl+P", action: qsTr("Push") },
                     { keys: "F5", action: qsTr("Refresh") },
                     { keys: "Shift+F5", action: qsTr("Look for repositories again") },
+                    { keys: "Ctrl+,", action: qsTr("Settings") },
                     { keys: "F1", action: qsTr("Show or hide the shortcuts") },
                     { keys: "Ctrl+Q", action: qsTr("Quit") }
                 ]
                 delegate: RowLayout {
                     required property var modelData
-                    spacing: 24
+                    spacing: 18
 
-                    Label {
-                        Layout.preferredWidth: 130
-                        text: modelData.keys
-                        color: theme.accent
-                        font.bold: true
+                    Item {
+                        Layout.preferredWidth: 148
+                        implicitHeight: keyBadge.implicitHeight
+                        Rectangle {
+                            id: keyBadge
+                            implicitWidth: keyLabel.implicitWidth + 14
+                            implicitHeight: 24
+                            radius: Math.min(4, theme.radius)
+                            color: Format.panel(theme)
+                            border.width: 1
+                            border.color: Format.inputBorder(theme)
+                            Label {
+                                id: keyLabel
+                                anchors.centerIn: parent
+                                text: modelData.keys
+                                color: theme.accent
+                                font.family: "monospace"
+                                font.pixelSize: 12
+                                font.bold: true
+                            }
+                        }
                     }
-                    Label { text: modelData.action }
+                    Label {
+                        text: modelData.action
+                        font.pixelSize: 13
+                        color: Format.fg(theme)
+                    }
                 }
             }
         }

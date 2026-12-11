@@ -25,6 +25,68 @@ function tint(color, alpha) {
     return Qt.rgba(color.r, color.g, color.b, alpha)
 }
 
+// Linear blend between two colors: t = 0 returns a, t = 1 returns b.
+function mix(a, b, t) {
+    return Qt.rgba(
+        a.r + (b.r - a.r) * t,
+        a.g + (b.g - a.g) * t,
+        a.b + (b.b - a.b) * t,
+        a.a + (b.a - a.a) * t
+    )
+}
+
+// Shared theme-derived roles so every pane, header, border and input stays
+// crisp on both dark and light Omarchy themes without hard-coded colors.
+function fg(theme) {
+    return theme.light ? theme.foreground : (theme.colors.bright_foreground || theme.foreground)
+}
+
+function muted(theme) {
+    return mix(theme.background, theme.foreground, theme.light ? 0.64 : 0.62)
+}
+
+function subtle(theme) {
+    return mix(theme.background, theme.foreground, theme.light ? 0.48 : 0.45)
+}
+
+function chrome(theme) {
+    if (theme.light)
+        return mix(theme.background, theme.foreground, 0.045)
+    return theme.colors.dark_background || mix(theme.background, Qt.rgba(0, 0, 0, 1), 0.25)
+}
+
+function panel(theme) {
+    if (theme.light)
+        return mix(theme.background, theme.foreground, 0.025)
+    return mix(theme.background, chrome(theme), 0.55)
+}
+
+function inputBg(theme) {
+    if (theme.light)
+        return mix(theme.background, Qt.rgba(1, 1, 1, 1), 0.72)
+    return theme.colors.darker_background || mix(theme.background, Qt.rgba(0, 0, 0, 1), 0.28)
+}
+
+function border(theme) {
+    return tint(theme.foreground, theme.light ? 0.14 : 0.11)
+}
+
+function borderSubtle(theme) {
+    return tint(theme.foreground, theme.light ? 0.08 : 0.06)
+}
+
+function inputBorder(theme) {
+    return tint(theme.foreground, theme.light ? 0.20 : 0.16)
+}
+
+function hover(theme) {
+    return tint(theme.foreground, theme.light ? 0.055 : 0.05)
+}
+
+function selected(theme) {
+    return tint(theme.accent, theme.light ? 0.14 : 0.16)
+}
+
 // A repository's folder for a list heading, without the searched folder
 // itself: "Documents/work/clients" reads "work / clients".
 function folder(group) {

@@ -27,7 +27,8 @@ class Backend : public QObject {
     Q_PROPERTY(bool showAll READ showAll WRITE setShowAll NOTIFY repositoriesChanged)
     Q_PROPERTY(int hiddenCount READ hiddenCount NOTIFY repositoriesChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
-    Q_PROPERTY(QStringList roots READ roots CONSTANT)
+    // The folders searched for repositories; the user can add and remove them.
+    Q_PROPERTY(QStringList roots READ roots NOTIFY rootsChanged)
 
     // The open repository.
     Q_PROPERTY(QString currentPath READ currentPath NOTIFY currentChanged)
@@ -131,6 +132,11 @@ public:
     QString error() const { return m_error; }
 
     Q_INVOKABLE void rescan();
+    // Adds a folder to search (a path, ~/path or file:// URL), or stops
+    // searching one; either looks for repositories again. addRoot returns
+    // false for a folder that doesn't exist or is already searched.
+    Q_INVOKABLE bool addRoot(const QString &path);
+    Q_INVOKABLE void removeRoot(const QString &path);
     // Keeps a repository that isn't on GitHub in the list, or stops keeping it.
     Q_INVOKABLE void setPinned(const QString &path, bool pinned);
     Q_INVOKABLE void openRepository(const QString &path);
@@ -186,6 +192,7 @@ public:
 
 signals:
     void repositoriesChanged();
+    void rootsChanged();
     void scanningChanged();
     void currentChanged();
     void worktreesChanged();
@@ -239,6 +246,10 @@ private:
     QStringList m_pinned;
     bool m_showAll = false;
     bool m_scanning = false;
+    // The folders changed while a scan ran, so scan again when it is done.
+    bool m_rescanAgain = false;
+    // Whether the user chose the folders, so they are saved.
+    bool m_rootsChosen = false;
     QFutureWatcher<QVariantList> m_scan;
     QFutureWatcher<QPair<QString, Status>> m_statuses;
     QTimer m_publishRepositories;

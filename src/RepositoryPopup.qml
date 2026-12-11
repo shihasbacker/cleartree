@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "Format.js" as Format
 
 // The repository list: filter as you type, grouped by GitHub owner, and
 // what needs attention on the right.
@@ -15,7 +16,7 @@ Popup {
     // The main repository of what is open, so it is marked even while one
     // of its worktrees is open.
     property string mainPath
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
+    readonly property color muted: Format.muted(theme)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
     // The filtered list, with a heading row before each group: a GitHub
@@ -114,8 +115,8 @@ Popup {
                 readonly property bool family: modelData.path === root.mainPath
                 width: ListView.view.width
                 height: header ? (index === 0 ? 24 : 34) : 34
-                radius: Math.min(4, theme.radius)
-                color: !header && index === root.highlighted ? (theme.colors.selection || theme.background) : "transparent"
+                radius: Math.min(5, theme.radius)
+                color: !header && index === root.highlighted ? Format.selected(theme) : "transparent"
 
                 RowLayout {
                     visible: row.header
@@ -177,7 +178,8 @@ Popup {
                         Layout.fillWidth: true
                         text: row.modelData.name || ""
                         font.bold: row.open || row.family
-                        font.pixelSize: 14
+                        font.pixelSize: 13
+                        color: row.open || row.family || row.index === root.highlighted ? Format.fg(theme) : theme.foreground
                         elide: Text.ElideRight
                     }
                     Pill {
@@ -239,7 +241,7 @@ Popup {
         Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 1
-            color: theme.colors.selection || theme.background
+            color: Format.border(theme)
         }
         RowLayout {
             Layout.fillWidth: true

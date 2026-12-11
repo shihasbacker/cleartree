@@ -14,7 +14,8 @@ Item {
     property bool stash: false
     signal restoreRequested()
     signal dropRequested()
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
+    readonly property color muted: Format.muted(theme)
+    readonly property color line: Format.border(theme)
     readonly property var info: stash ? backend.stashInfo : backend.commitInfo
     readonly property var fileEntries: stash ? backend.stashFiles : backend.commitFiles
     readonly property int selectedFile: stash ? backend.selectedStashFile : backend.selectedCommitFile
@@ -30,42 +31,28 @@ Item {
         spacing: 0
         visible: root.info.sha !== undefined
 
-        RowLayout {
+        // Commit or stash header card.
+        Rectangle {
             Layout.fillWidth: true
-            Layout.margins: 18
-            Layout.bottomMargin: 14
-            spacing: 14
-            Avatar {
-                visible: !root.stash
-                Layout.alignment: Qt.AlignTop
-                implicitWidth: 38
-                implicitHeight: 38
-                name: root.info.author || ""
-            }
-            Rectangle {
-                visible: root.stash
-                Layout.alignment: Qt.AlignTop
-                implicitWidth: 38
-                implicitHeight: 38
-                radius: 19
-                color: Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.16)
-                Label {
-                    anchors.centerIn: parent
-                    text: "\uf187"
-                    font.family: "JetBrainsMono Nerd Font"
-                    font.pixelSize: 16
-                    color: theme.accent
-                }
-            }
+            Layout.preferredHeight: headerContent.implicitHeight + 28
+            color: Format.panel(theme)
+
             ColumnLayout {
-                Layout.fillWidth: true
-                spacing: 6
+                id: headerContent
+                anchors.fill: parent
+                anchors.leftMargin: 18
+                anchors.rightMargin: 18
+                anchors.topMargin: 14
+                anchors.bottomMargin: 14
+                spacing: 8
+
                 Label {
                     objectName: root.stash ? "stashSummary" : "commitSummary"
                     Layout.fillWidth: true
                     text: root.stash ? (root.info.message || qsTr("Stashed changes")) : (root.info.summary || "")
-                    font.pixelSize: 17
+                    font.pixelSize: 16
                     font.bold: true
+                    color: Format.fg(theme)
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
@@ -77,28 +64,93 @@ Item {
                     wrapMode: Text.Wrap
                     maximumLineCount: 5
                     elide: Text.ElideRight
-                    color: root.muted
+                    color: Format.mix(theme.background, theme.foreground, 0.80)
                     font.pixelSize: 13
+                    lineHeight: 1.35
                 }
                 RowLayout {
                     Layout.fillWidth: true
+                    Layout.topMargin: 2
                     spacing: 8
+
+                    Avatar {
+                        visible: !root.stash
+                        implicitWidth: 20
+                        implicitHeight: 20
+                        name: root.info.author || ""
+                    }
+                    Rectangle {
+                        visible: root.stash
+                        implicitWidth: 20
+                        implicitHeight: 20
+                        radius: 10
+                        color: Format.tint(theme.accent, 0.16)
+                        Label {
+                            anchors.centerIn: parent
+                            text: "\uf187"
+                            font.family: "JetBrainsMono Nerd Font"
+                            font.pixelSize: 10
+                            color: theme.accent
+                        }
+                    }
                     Label {
                         text: root.stash ? qsTr("From %1").arg(root.info.branch || "") : (root.info.author || "")
                         font.pixelSize: 12
-                        font.bold: true
+                        font.weight: Font.DemiBold
+                        color: Format.fg(theme)
                     }
                     Label {
-                        Layout.fillWidth: true
+                        text: "·"
+                        font.pixelSize: 12
+                        color: Format.subtle(theme)
+                    }
+                    Label {
                         text: Format.relative(root.info.time, root.now, translator.language)
                         font.pixelSize: 12
                         color: root.muted
                         elide: Text.ElideRight
+                        Layout.maximumWidth: 180
                     }
-                    Pill {
+                    Item { Layout.fillWidth: true }
+                    // Click to copy the full commit SHA.
+                    Rectangle {
+                        id: shaBadge
                         visible: !root.stash
-                        text: String(root.info.sha || "").substring(0, 9)
-                        tone: root.muted
+                        implicitWidth: shaRow.implicitWidth + 14
+                        implicitHeight: 22
+                        radius: Math.min(5, theme.radius)
+                        color: shaArea.containsMouse ? Format.hover(theme) : Format.inputBg(theme)
+                        border.width: 1
+                        border.color: shaArea.containsMouse ? Format.muted(theme) : Format.inputBorder(theme)
+
+                        Row {
+                            id: shaRow
+                            anchors.centerIn: parent
+                            spacing: 5
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: String(root.info.sha || "").substring(0, 8)
+                                font.family: "monospace"
+                                font.pixelSize: 11
+                                color: shaArea.containsMouse ? Format.fg(theme) : root.muted
+                            }
+                            Label {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "\uf0c5"
+                                font.family: "JetBrainsMono Nerd Font"
+                                font.pixelSize: 10
+                                color: shaArea.containsMouse ? theme.accent : Format.subtle(theme)
+                            }
+                        }
+                        MouseArea {
+                            id: shaArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: if (root.info.sha) backend.copyText(String(root.info.sha))
+                        }
+                        ToolTip.visible: shaArea.containsMouse
+                        ToolTip.text: qsTr("Copy commit SHA")
                     }
                     Pill {
                         text: qsTr("%Ln changed files", "", root.fileEntries.length)
@@ -122,6 +174,7 @@ Item {
                         onClicked: root.restoreRequested()
                         contentItem: Label {
                             text: restoreButton.text
+                            font.pixelSize: 13
                             font.bold: true
                             color: theme.accentForeground
                             horizontalAlignment: Text.AlignHCenter
@@ -146,11 +199,13 @@ Item {
                     }
                 }
             }
-        }
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: theme.colors.selection || theme.background
+
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: root.line
+            }
         }
 
         SplitView {
@@ -163,7 +218,7 @@ Item {
             ListView {
                 id: fileList
                 objectName: "commitFiles"
-                SplitView.preferredWidth: 290
+                SplitView.preferredWidth: 280
                 SplitView.minimumWidth: 160
                 clip: true
                 model: root.fileEntries

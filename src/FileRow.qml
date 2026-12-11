@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import "Format.js" as Format
 
 // One changed file in a list: an optional tick, the folder dimmed and the
 // file's own name in full, and how it changed.
@@ -17,11 +18,13 @@ Rectangle {
     signal contextRequested()
 
     readonly property int slash: path.lastIndexOf("/")
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
+    readonly property string dirText: slash >= 0 ? path.substring(0, slash + 1) : ""
+    readonly property string fileText: path.substring(slash + 1)
+    readonly property color muted: Format.muted(theme)
 
-    implicitHeight: 32
-    color: selected ? (theme.colors.selection || theme.background)
-         : area.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.04)
+    implicitHeight: 31
+    color: selected ? Format.selected(theme)
+         : area.containsMouse ? Format.hover(theme)
          : "transparent"
 
     Rectangle {
@@ -48,31 +51,56 @@ Rectangle {
             tick: Math.max(0, root.tick)
             onToggled: root.toggled()
         }
-        // A path reads left to right in every language.
-        RowLayout {
+        // A path reads left to right in every language. Measure both halves
+        // upfront so the folder stays full-width while there is room and
+        // elides cleanly from the left only when the path exceeds the row.
+        Item {
+            id: pathArea
             Layout.fillWidth: true
-            spacing: 0
+            implicitHeight: nameLabel.implicitHeight
             LayoutMirroring.enabled: false
             LayoutMirroring.childrenInherit: true
+            clip: true
+
+            TextMetrics {
+                id: dirMeasure
+                font: dirLabel.font
+                text: root.dirText
+            }
+            TextMetrics {
+                id: nameMeasure
+                font: nameLabel.font
+                text: root.fileText
+            }
+
+            readonly property real nameShare: Math.min(nameMeasure.advanceWidth + 2, pathArea.width)
+            readonly property real dirMax: Math.max(0, pathArea.width - nameShare)
+            readonly property real dirWidth: root.dirText !== "" && dirMax > 12
+                                             ? Math.min(dirMeasure.advanceWidth + 1, dirMax)
+                                             : 0
+
             Label {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.maximumWidth: implicitWidth
-                visible: root.slash >= 0
-                text: root.path.substring(0, root.slash + 1)
+                id: dirLabel
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                visible: pathArea.dirWidth > 0
+                width: pathArea.dirWidth
+                text: root.dirText
                 color: root.muted
                 elide: Text.ElideLeft
-                // Shortened, the folder still meets the file's name.
-                horizontalAlignment: Text.AlignRight
                 font.pixelSize: 13
             }
             Label {
-                Layout.maximumWidth: root.width - 90
-                text: root.path.substring(root.slash + 1)
-                elide: Text.ElideRight
+                id: nameLabel
+                anchors.left: dirLabel.visible ? dirLabel.right : parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.max(0, pathArea.width - pathArea.dirWidth)
+                text: root.fileText
+                color: root.selected ? Format.fg(theme) : theme.foreground
                 font.pixelSize: 13
+                font.weight: root.selected ? Font.DemiBold : Font.Normal
+                elide: Text.ElideRight
             }
-            Item { Layout.fillWidth: true }
         }
         StatusBadge { status: root.status }
     }

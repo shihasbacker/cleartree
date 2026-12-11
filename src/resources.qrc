@@ -18,6 +18,7 @@
         <file alias="PopupFrame.qml">PopupFrame.qml</file>
         <file alias="FileRow.qml">FileRow.qml</file>
         <file alias="PaneHandle.qml">PaneHandle.qml</file>
+        <file alias="SettingsDialog.qml">SettingsDialog.qml</file>
         <file alias="branchyard.svg">../share/branchyard.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

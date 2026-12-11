@@ -10,7 +10,7 @@ Item {
     id: root
     property alias list: commits
     property double now: Date.now()
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
+    readonly property color muted: Format.muted(theme)
 
     ListView {
         id: commits
@@ -31,9 +31,9 @@ Item {
                                             .filter(ref => ref.startsWith("tag: "))
                                             .map(ref => ref.substring(5))
             width: ListView.view.width
-            height: 58
-            color: selected ? (theme.colors.selection || theme.background)
-                 : area.containsMouse ? Qt.rgba(theme.foreground.r, theme.foreground.g, theme.foreground.b, 0.04)
+            height: 54
+            color: selected ? Format.selected(theme)
+                 : area.containsMouse ? Format.hover(theme)
                  : "transparent"
 
             Rectangle {
@@ -51,55 +51,61 @@ Item {
             Rectangle {
                 anchors.bottom: parent.bottom
                 anchors.left: parent.left
-                anchors.leftMargin: 52
                 anchors.right: parent.right
                 height: 1
-                color: theme.colors.selection || theme.background
-                opacity: 0.5
+                color: Format.borderSubtle(theme)
             }
-            RowLayout {
+            ColumnLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 14
                 anchors.rightMargin: 12
-                spacing: 12
-                Avatar { name: row.modelData.author }
-                ColumnLayout {
+                anchors.topMargin: 8
+                anchors.bottomMargin: 8
+                spacing: 4
+
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 3
+                    spacing: 6
                     Label {
                         Layout.fillWidth: true
                         text: row.modelData.summary
                         elide: Text.ElideRight
                         font.pixelSize: 13
-                        font.bold: row.selected
+                        font.weight: row.selected ? Font.DemiBold : Font.Medium
+                        color: row.selected ? Format.fg(theme) : theme.foreground
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 6
-                        Label {
-                            Layout.fillWidth: true
-                            text: qsTr("%1 · %2").arg(row.modelData.author)
-                                                 .arg(Format.relative(row.modelData.time, root.now, translator.language))
-                            elide: Text.ElideRight
-                            font.pixelSize: 11
-                            color: root.muted
-                        }
-                        Repeater {
-                            model: row.tags.slice(0, 2)
-                            Pill {
-                                required property string modelData
-                                text: modelData
-                                tone: theme.colors.magenta || theme.accent
-                            }
-                        }
+                    Pill {
+                        visible: row.modelData.unpushed
+                        text: "↑"
+                        ToolTip.visible: unpushedHover.hovered
+                        ToolTip.text: qsTr("Not pushed yet")
+                        HoverHandler { id: unpushedHover }
                     }
                 }
-                Pill {
-                    visible: row.modelData.unpushed
-                    text: "↑"
-                    ToolTip.visible: unpushedHover.hovered
-                    ToolTip.text: qsTr("Not pushed yet")
-                    HoverHandler { id: unpushedHover }
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 6
+                    Avatar {
+                        implicitWidth: 16
+                        implicitHeight: 16
+                        name: row.modelData.author
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("%1 · %2").arg(row.modelData.author)
+                                             .arg(Format.relative(row.modelData.time, root.now, translator.language))
+                        elide: Text.ElideRight
+                        font.pixelSize: 11
+                        color: root.muted
+                    }
+                    Repeater {
+                        model: row.tags.slice(0, 2)
+                        Pill {
+                            required property string modelData
+                            text: modelData
+                            tone: theme.colors.magenta || theme.accent
+                        }
+                    }
                 }
             }
         }

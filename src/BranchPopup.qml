@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "Format.js" as Format
 
 // The branch list: filter as you type, local branches first. A branch that
 // is checked out in another worktree opens that worktree instead.
@@ -10,7 +11,7 @@ Popup {
     padding: 0
     focus: true
     signal newBranchRequested()
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
+    readonly property color muted: Format.muted(theme)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
     readonly property var rows: {
@@ -121,8 +122,8 @@ Popup {
                 required property int index
                 width: ListView.view.width
                 height: modelData.header ? 30 : 34
-                radius: Math.min(4, theme.radius)
-                color: !modelData.header && index === root.highlighted ? (theme.colors.selection || theme.background) : "transparent"
+                radius: Math.min(5, theme.radius)
+                color: !modelData.header && index === root.highlighted ? Format.selected(theme) : "transparent"
 
                 Label {
                     visible: row.modelData.header === true
@@ -152,6 +153,8 @@ Popup {
                         Layout.fillWidth: true
                         text: row.modelData.name || ""
                         font.bold: row.modelData.current === true
+                        font.pixelSize: 13
+                        color: row.modelData.current === true || row.index === root.highlighted ? Format.fg(theme) : theme.foreground
                         elide: Text.ElideRight
                     }
                     Pill {

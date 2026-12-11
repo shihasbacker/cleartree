@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
 import QtQuick.Layouts
+import "Format.js" as Format
 
 // A unified diff, as git printed it: old and new line numbers, added lines
 // on green, removed lines on red, and each hunk's header between them.
@@ -20,10 +21,24 @@ Item {
 
     readonly property int added: lines.reduce((count, line) => count + (line.k === "+" ? 1 : 0), 0)
     readonly property int removed: lines.reduce((count, line) => count + (line.k === "-" ? 1 : 0), 0)
+    readonly property int totalChanged: added + removed
+    // Classic 5-square GitHub diffstat meter.
+    readonly property int greenBlocks: totalChanged === 0 ? 0
+                                     : added === 0 ? 0
+                                     : removed === 0 ? Math.min(5, added)
+                                     : Math.max(1, Math.min(4, Math.round(5 * added / totalChanged)))
+    readonly property int redBlocks: totalChanged === 0 ? 0
+                                   : removed === 0 ? 0
+                                   : added === 0 ? Math.min(5, removed)
+                                   : Math.max(1, Math.min(5 - greenBlocks, Math.round(5 * removed / totalChanged)))
 
     readonly property color addedColor: theme.colors.green || "#9ece6a"
     readonly property color removedColor: theme.colors.red || "#f7768e"
-    readonly property color muted: theme.colors.dark_foreground || theme.foreground
+    readonly property color hunkColor: theme.colors.blue || theme.accent
+    readonly property color muted: Format.muted(theme)
+    readonly property color subtle: Format.subtle(theme)
+    readonly property color line: Format.border(theme)
+    readonly property int slash: path.lastIndexOf("/")
 
     ColumnLayout {
         anchors.fill: parent
@@ -32,14 +47,14 @@ Item {
         // The file's name, how it changed, and how many lines came and went.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 40
+            Layout.preferredHeight: 38
             visible: root.path !== ""
-            color: theme.colors.dark_background || theme.background
+            color: Format.panel(theme)
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
                 spacing: 10
                 StatusBadge {
                     visible: root.status !== ""
@@ -47,10 +62,31 @@ Item {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: root.oldPath !== "" ? root.oldPath + "  →  " + root.path : root.path
+                    visible: root.oldPath !== ""
+                    text: root.oldPath + "  →  " + root.path
                     elide: Text.ElideMiddle
+                    color: Format.fg(theme)
                     font.family: "monospace"
-                    font.pixelSize: 13
+                    font.pixelSize: 12
+                }
+                Row {
+                    Layout.fillWidth: true
+                    visible: root.oldPath === ""
+                    clip: true
+                    Label {
+                        visible: root.slash >= 0
+                        text: root.slash >= 0 ? root.path.substring(0, root.slash + 1) : ""
+                        color: root.muted
+                        font.family: "monospace"
+                        font.pixelSize: 12
+                    }
+                    Label {
+                        text: root.path.substring(root.slash + 1)
+                        color: Format.fg(theme)
+                        font.family: "monospace"
+                        font.pixelSize: 12
+                        font.bold: true
+                    }
                 }
                 Label {
                     visible: root.added > 0
@@ -68,23 +104,53 @@ Item {
                     font.pixelSize: 12
                     font.bold: true
                 }
+                Row {
+                    visible: root.totalChanged > 0
+                    spacing: 2
+                    Repeater {
+                        model: 5
+                        Rectangle {
+                            required property int index
+                            width: 7
+                            height: 7
+                            radius: Math.min(2, theme.radius)
+                            color: index < root.greenBlocks ? root.addedColor
+                                 : index < root.greenBlocks + root.redBlocks ? root.removedColor
+                                 : Format.border(theme)
+                        }
+                    }
+                }
             }
             Rectangle {
                 anchors.bottom: parent.bottom
                 width: parent.width
                 height: 1
-                color: theme.colors.selection || theme.background
+                color: root.line
             }
         }
 
-        Label {
+        Rectangle {
             Layout.fillWidth: true
+            Layout.preferredHeight: largeNote.implicitHeight + 14
             visible: root.note === "large"
-            padding: 8
-            leftPadding: 16
-            text: qsTr("This diff is long, so only its first %L1 lines are shown.").arg(4000)
-            color: root.muted
-            wrapMode: Text.Wrap
+            color: Format.tint(theme.colors.yellow || theme.accent, 0.10)
+            Label {
+                id: largeNote
+                anchors.fill: parent
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                verticalAlignment: Text.AlignVCenter
+                text: qsTr("This diff is long, so only its first %L1 lines are shown.").arg(4000)
+                color: root.muted
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+            }
+            Rectangle {
+                anchors.bottom: parent.bottom
+                width: parent.width
+                height: 1
+                color: root.line
+            }
         }
 
         ListView {
@@ -99,59 +165,121 @@ Item {
             reuseItems: true
 
             delegate: Rectangle {
+                id: diffRow
                 required property var modelData
+                required property int index
+                readonly property string kind: modelData.k || ""
+                readonly property bool isAdd: kind === "+"
+                readonly property bool isDel: kind === "-"
+                readonly property bool isHunk: kind === "h"
                 width: ListView.view.width
-                height: Math.max(20, content.implicitHeight + 2)
-                color: modelData.k === "+" ? Qt.rgba(root.addedColor.r, root.addedColor.g, root.addedColor.b, 0.13)
-                     : modelData.k === "-" ? Qt.rgba(root.removedColor.r, root.removedColor.g, root.removedColor.b, 0.13)
-                     : modelData.k === "h" ? (theme.colors.selection || theme.background)
+                height: isHunk ? Math.max(26, content.implicitHeight + 8)
+                               : Math.max(21, content.implicitHeight + 3)
+                color: isAdd ? Format.tint(root.addedColor, theme.light ? 0.14 : 0.11)
+                     : isDel ? Format.tint(root.removedColor, theme.light ? 0.14 : 0.11)
+                     : isHunk ? Format.tint(root.hunkColor, theme.light ? 0.11 : 0.12)
                      : "transparent"
 
-                Row {
-                    id: numbers
+                // Subtle top/bottom hairline framing each hunk strip.
+                Rectangle {
+                    visible: diffRow.isHunk && diffRow.index > 0
+                    anchors.top: parent.top
+                    width: parent.width
+                    height: 1
+                    color: Format.tint(root.hunkColor, 0.22)
+                }
+                Rectangle {
+                    visible: diffRow.isHunk
+                    anchors.bottom: parent.bottom
+                    width: parent.width
+                    height: 1
+                    color: Format.tint(root.hunkColor, 0.18)
+                }
+
+                // Dual-tone line-number gutter, slightly richer on +/- and hunk rows.
+                Rectangle {
+                    id: gutter
+                    width: 88
                     height: parent.height
+                    color: diffRow.isAdd ? Format.tint(root.addedColor, theme.light ? 0.24 : 0.20)
+                         : diffRow.isDel ? Format.tint(root.removedColor, theme.light ? 0.24 : 0.20)
+                         : diffRow.isHunk ? Format.tint(root.hunkColor, theme.light ? 0.20 : 0.22)
+                         : Format.tint(theme.foreground, theme.light ? 0.025 : 0.02)
+
+                    // Hunk marker in the gutter instead of empty numbers.
                     Label {
-                        width: 52
-                        rightPadding: 8
-                        horizontalAlignment: Text.AlignRight
-                        text: modelData.o > 0 ? modelData.o : ""
-                        color: root.muted
-                        font.family: "monospace"
-                        font.pixelSize: 12
-                        topPadding: 2
-                    }
-                    Label {
-                        width: 52
-                        rightPadding: 8
-                        horizontalAlignment: Text.AlignRight
-                        text: modelData.n > 0 ? modelData.n : ""
-                        color: root.muted
-                        font.family: "monospace"
-                        font.pixelSize: 12
-                        topPadding: 2
-                    }
-                    Label {
-                        width: 18
-                        horizontalAlignment: Text.AlignHCenter
-                        text: modelData.k === "h" || modelData.k === "\\" ? "" : modelData.k
-                        color: modelData.k === "+" ? root.addedColor : modelData.k === "-" ? root.removedColor : root.muted
-                        font.family: "monospace"
+                        visible: diffRow.isHunk
+                        anchors.centerIn: parent
+                        text: "⋯"
+                        color: root.hunkColor
                         font.pixelSize: 13
-                        topPadding: 1
+                        font.bold: true
                     }
+                    Row {
+                        visible: !diffRow.isHunk
+                        height: parent.height
+                        Label {
+                            width: 44
+                            rightPadding: 8
+                            topPadding: 2
+                            horizontalAlignment: Text.AlignRight
+                            text: diffRow.modelData.o > 0 ? diffRow.modelData.o : ""
+                            color: diffRow.isDel ? root.removedColor : root.subtle
+                            opacity: diffRow.isDel ? 0.85 : 0.78
+                            font.family: "monospace"
+                            font.pixelSize: 11
+                        }
+                        Label {
+                            width: 44
+                            rightPadding: 8
+                            topPadding: 2
+                            horizontalAlignment: Text.AlignRight
+                            text: diffRow.modelData.n > 0 ? diffRow.modelData.n : ""
+                            color: diffRow.isAdd ? root.addedColor : root.subtle
+                            opacity: diffRow.isAdd ? 0.85 : 0.78
+                            font.family: "monospace"
+                            font.pixelSize: 11
+                        }
+                    }
+                    // Vertical hairline separating line numbers from code.
+                    Rectangle {
+                        anchors.right: parent.right
+                        width: 1
+                        height: parent.height
+                        color: diffRow.isAdd ? Format.tint(root.addedColor, 0.25)
+                             : diffRow.isDel ? Format.tint(root.removedColor, 0.25)
+                             : diffRow.isHunk ? Format.tint(root.hunkColor, 0.25)
+                             : Format.borderSubtle(theme)
+                    }
+                }
+
+                Label {
+                    id: sign
+                    anchors.left: gutter.right
+                    width: 22
+                    topPadding: 1
+                    horizontalAlignment: Text.AlignHCenter
+                    text: diffRow.isHunk || diffRow.kind === "\\" ? "" : diffRow.kind
+                    color: diffRow.isAdd ? root.addedColor : diffRow.isDel ? root.removedColor : root.subtle
+                    font.family: "monospace"
+                    font.pixelSize: 13
+                    font.bold: diffRow.isAdd || diffRow.isDel
                 }
                 Text {
                     id: content
-                    anchors.left: numbers.right
+                    anchors.left: sign.right
                     anchors.right: parent.right
-                    anchors.rightMargin: 12
-                    topPadding: 1
-                    text: modelData.t
+                    anchors.rightMargin: 14
+                    anchors.verticalCenter: diffRow.isHunk ? parent.verticalCenter : undefined
+                    topPadding: diffRow.isHunk ? 0 : 1
+                    text: diffRow.modelData.t
                     textFormat: Text.PlainText
-                    wrapMode: Text.WrapAnywhere
-                    color: modelData.k === "h" || modelData.k === "\\" ? root.muted : theme.foreground
+                    wrapMode: Text.Wrap
+                    color: diffRow.isHunk ? Format.mix(root.hunkColor, theme.foreground, 0.45)
+                         : diffRow.kind === "\\" ? root.muted
+                         : Format.fg(theme)
                     font.family: "monospace"
-                    font.pixelSize: 13
+                    font.pixelSize: diffRow.isHunk ? 12 : 13
                 }
             }
         }
