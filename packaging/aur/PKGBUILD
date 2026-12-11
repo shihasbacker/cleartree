@@ -1,7 +1,7 @@
 # Maintainer: shihasbacker <67279250+shihasbacker at users dot noreply dot github dot com>
 
 pkgname=cleartree-git
-pkgver=r13.0000000
+pkgver=r13.61724c5
 pkgrel=1
 pkgdesc="A clean, minimal git client: changes, diffs, history, branches and worktrees"
 arch=('x86_64' 'aarch64')
@@ -31,4 +31,6 @@ check() {
 
 package() {
   DESTDIR="$pkgdir" cmake --install build
+  # Arch keeps a package's license under the package's own name.
+  mv "$pkgdir/usr/share/licenses/cleartree" "$pkgdir/usr/share/licenses/$pkgname"
 }
