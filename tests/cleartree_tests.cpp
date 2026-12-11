@@ -13,6 +13,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QtQuickTest/quicktest.h>
 #include <QQmlComponent>
 #include <QTcpServer>
 #include <QRegularExpression>
@@ -1194,6 +1195,7 @@ private slots:
         // move with the mouse — including several pixels to either side of the
         // 1px line, without triggering the neighbouring toolbar button.
         const auto drag = [&](QQuickItem *pane, qreal offset, qreal by) {
+            QVERIFY(QQuickTest::qWaitForPolish(window));
             const QPointF edge = pane->mapToScene(QPointF(pane->width() + offset, pane->height() / 2));
             QTest::mouseMove(window, edge.toPoint());
             QTest::mousePress(window, Qt::LeftButton, {}, edge.toPoint());
@@ -1228,6 +1230,7 @@ private slots:
         QTRY_COMPARE(backend.changes().size(), 0);
         auto *stashList = item(window->contentItem(), "stashList");
         QTRY_COMPARE(stashList->property("count").toInt(), 1);
+        QVERIFY(QQuickTest::qWaitForPolish(window));
         QTest::mouseClick(window, Qt::LeftButton, {}, stashList->mapToScene(QPointF(stashList->width() / 2, 20)).toPoint());
         auto *stashPane = item(window->contentItem(), "stashPane");
         QTRY_VERIFY(stashPane->isVisible());
@@ -1235,6 +1238,7 @@ private slots:
         // back to what it showed before; unfolding them picks one again.
         auto *stashHeader = item(window->contentItem(), "stashHeader");
         auto clickHeader = [&] {
+            QVERIFY(QQuickTest::qWaitForPolish(window));
             QTest::mouseClick(window, Qt::LeftButton, {},
                               stashHeader->mapToScene(QPointF(stashHeader->width() / 2, stashHeader->height() / 2)).toPoint());
         };
@@ -1244,10 +1248,12 @@ private slots:
         QTRY_VERIFY(item(window->contentItem(), "noChanges")->isVisible());
         clickHeader();
         QTRY_VERIFY(stashList->isVisible());
+        QVERIFY(QQuickTest::qWaitForPolish(window));
         QTest::mouseClick(window, Qt::LeftButton, {}, stashList->mapToScene(QPointF(stashList->width() / 2, 20)).toPoint());
         QTRY_VERIFY(stashPane->isVisible());
         auto *restore = item(stashPane, "restoreStash");
         QTRY_VERIFY(restore->isVisible());
+        QVERIFY(QQuickTest::qWaitForPolish(window));
         QTest::mouseClick(window, Qt::LeftButton, {}, restore->mapToScene(QPointF(restore->width() / 2, restore->height() / 2)).toPoint());
         QTRY_COMPARE(backend.changes().size(), 1);
         QTRY_VERIFY(!stashSection->isVisible());
@@ -1264,6 +1270,7 @@ private slots:
         QTRY_VERIFY(confirm->property("opened").toBool());
         auto *accept = item(confirm->property("footer").value<QQuickItem *>(), "confirmAccept");
         QVERIFY(accept);
+        QVERIFY(QQuickTest::qWaitForPolish(window));
         QTest::mouseClick(window, Qt::LeftButton, {}, accept->mapToScene(QPointF(accept->width() / 2, accept->height() / 2)).toPoint());
         QTRY_COMPARE(backend.changes().size(), 0);
         QVERIFY(QFileInfo::exists(dir.filePath("trash/readme.md")));
@@ -1299,6 +1306,7 @@ private slots:
         // A toolbar button opens its list, and a second click on it closes
         // the list instead of opening it again.
         auto clickCenter = [&](QQuickItem *target) {
+            QVERIFY(QQuickTest::qWaitForPolish(window));
             QTest::mouseClick(window, Qt::LeftButton, {},
                               target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
         };
@@ -1374,6 +1382,7 @@ private slots:
         auto *settings = window->findChild<QObject *>("settings");
         auto *gear = item(window->contentItem(), "settingsButton");
         QVERIFY(gear && gear->isVisible());
+        QVERIFY(QQuickTest::qWaitForPolish(window));
         QTest::mouseClick(window, Qt::LeftButton, {}, gear->mapToScene(QPointF(gear->width() / 2, gear->height() / 2)).toPoint());
         QTRY_VERIFY(settings->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
@@ -1385,6 +1394,7 @@ private slots:
         auto *light = item(settingsContent, "appearance-light");
         QVERIFY(light);
         QTRY_VERIFY(light->isVisible() && light->width() > 0);
+        QVERIFY(QQuickTest::qWaitForPolish(window));
         QTest::mouseClick(window, Qt::LeftButton, {}, light->mapToScene(QPointF(light->width() / 2, light->height() / 2)).toPoint());
         QTRY_COMPARE(theme.mode(), QString("light"));
         QVERIFY(theme.light());
@@ -1422,6 +1432,10 @@ private slots:
         QTRY_VERIFY(welcome->property("opened").toBool());
         const auto click = [&](QQuickItem *target) {
             QTRY_VERIFY(target->isVisible() && target->width() > 0);
+            // A layout moves its items only when the window next polishes,
+            // which a slow machine may not have done yet: every click here
+            // waits for that, so it lands where the item is now.
+            QVERIFY(QQuickTest::qWaitForPolish(window));
             QTest::mouseClick(window, Qt::LeftButton, {},
                               target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
         };

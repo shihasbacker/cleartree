@@ -9,7 +9,7 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Concurrent Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Concurrent Test QuickTest)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
 # compiles once and a new file in src/ needs no line here.
@@ -27,7 +27,7 @@ target_link_libraries(cleartree PRIVATE cleartree_core)
 # The tests load the real Main.qml, so they carry the resources too.
 enable_testing()
 add_executable(cleartree_tests tests/cleartree_tests.cpp src/resources.qrc)
-target_link_libraries(cleartree_tests PRIVATE cleartree_core Qt6::Test)
+target_link_libraries(cleartree_tests PRIVATE cleartree_core Qt6::Test Qt6::QuickTest)
 add_test(NAME cleartree_tests COMMAND cleartree_tests)
 set_tests_properties(cleartree_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offscreen)
 
