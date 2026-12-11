@@ -325,10 +325,10 @@ Item {
                         : qsTr("Commit to %1").arg(backend.branch)
                     onClicked: root.commit()
                     background: Rectangle {
-                        radius: Math.min(6, theme.radius)
-                        color: !commitButton.enabled ? Format.hover(theme)
+                        radius: Math.min(8, theme.radius)
+                        color: !commitButton.enabled ? "transparent"
                              : commitButton.down ? Qt.darker(theme.accent, 1.12)
-                             : commitButton.hovered ? Qt.lighter(theme.accent, 1.07)
+                             : commitButton.hovered ? Qt.lighter(theme.accent, 1.08)
                              : theme.accent
                         border.width: commitButton.enabled ? 0 : 1
                         border.color: Format.border(theme)
@@ -338,7 +338,7 @@ Item {
                         text: commitButton.text
                         font.pixelSize: 13
                         font.bold: true
-                        color: commitButton.enabled ? theme.accentForeground : root.muted
+                        color: commitButton.enabled ? theme.accentForeground : Format.subtle(theme)
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideMiddle

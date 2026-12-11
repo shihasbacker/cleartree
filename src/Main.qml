@@ -452,42 +452,50 @@ ApplicationWindow {
                         }
                         // Nothing changed: say so, and offer what comes next.
                         ColumnLayout {
+                            id: noChanges
                             objectName: "noChanges"
                             anchors.centerIn: parent
-                            width: Math.min(parent.width - 64, 480)
+                            anchors.verticalCenterOffset: -24
+                            width: Math.min(parent.width - 64, 420)
                             visible: backend.changes.length === 0
-                            spacing: 14
-                            Rectangle {
+                            spacing: 0
+
+                            readonly property bool noRepo: backend.currentPath === ""
+                            readonly property bool remoteBusy: backend.busy === "fetch" || backend.busy === "pull" || backend.busy === "push"
+                            // Something to send or take: the state worth an accent.
+                            readonly property bool pending: win.remoteAction === "push" || win.remoteAction === "pull" || win.remoteAction === "publish"
+                            readonly property string shortcut: win.remoteAction === "fetch" ? "Ctrl+Shift+T"
+                                                             : win.remoteAction === "pull" ? "Ctrl+Shift+P"
+                                                             : "Ctrl+P"
+
+                            Label {
                                 Layout.alignment: Qt.AlignHCenter
-                                implicitWidth: 64
-                                implicitHeight: 64
-                                radius: 32
-                                color: backend.currentPath === "" ? Format.hover(theme) : Format.tint(theme.accent, theme.light ? 0.12 : 0.14)
-                                border.width: 1
-                                border.color: backend.currentPath === "" ? win.line : Format.tint(theme.accent, 0.28)
-                                Label {
-                                    anchors.centerIn: parent
-                                    text: backend.currentPath === "" ? "\uf401" : "\uf058"
-                                    font.family: "JetBrainsMono Nerd Font"
-                                    font.pixelSize: 28
-                                    color: backend.currentPath === "" ? win.muted : theme.accent
-                                }
+                                text: noChanges.noRepo ? "\uf401"
+                                    : win.remoteAction === "push" || win.remoteAction === "publish" ? "\uf40a"
+                                    : win.remoteAction === "pull" ? "\uf409"
+                                    : "\uf42e"
+                                font.family: "JetBrainsMono Nerd Font"
+                                font.pixelSize: 40
+                                color: noChanges.pending ? theme.accent : Format.subtle(theme)
                             }
                             Label {
                                 Layout.fillWidth: true
+                                Layout.topMargin: 18
                                 horizontalAlignment: Text.AlignHCenter
-                                text: backend.currentPath === "" ? qsTr("Pick a repository to start") : qsTr("No local changes")
-                                font.pixelSize: 20
+                                text: noChanges.noRepo ? qsTr("Pick a repository to start") : qsTr("No local changes")
+                                font.pixelSize: 17
                                 font.bold: true
                                 color: Format.fg(theme)
                                 wrapMode: Text.Wrap
                             }
                             Label {
                                 Layout.fillWidth: true
+                                Layout.topMargin: 6
                                 horizontalAlignment: Text.AlignHCenter
-                                visible: backend.currentPath !== ""
+                                visible: !noChanges.noRepo
                                 wrapMode: Text.Wrap
                                 font.pixelSize: 13
+                                lineHeight: 1.15
                                 color: win.muted
                                 text: win.remoteAction === "push" ? qsTr("You have %Ln commits that %1 doesn't have yet.", "", backend.ahead).arg(backend.remote)
                                     : win.remoteAction === "pull" ? qsTr("%1 has %Ln commits you don't have yet.", "", backend.behind).arg(backend.remote)
@@ -495,38 +503,59 @@ ApplicationWindow {
                                     : win.remoteAction === "none" ? qsTr("There's nothing to commit.")
                                     : qsTr("Everything is committed and up to date with %1.").arg(backend.remote)
                             }
-                            Button {
+                            ActionButton {
                                 id: suggestion
+                                objectName: "suggestion"
                                 Layout.alignment: Qt.AlignHCenter
-                                Layout.topMargin: 4
-                                visible: backend.currentPath !== "" && win.remoteAction !== "none"
+                                Layout.topMargin: 22
+                                visible: !noChanges.noRepo && win.remoteAction !== "none"
                                 enabled: backend.busy === ""
-                                highlighted: win.remoteAction !== "fetch"
-                                focusPolicy: Qt.NoFocus
-                                Material.roundedScale: theme.radius
-                                Material.elevation: 0
-                                text: win.remoteAction === "push" ? qsTr("Push %1").arg(backend.remote)
+                                busy: noChanges.remoteBusy
+                                primary: noChanges.pending
+                                glyph: noChanges.remoteBusy || win.remoteAction === "fetch" ? "\uf46a"
+                                     : win.remoteAction === "pull" ? "↓" : "↑"
+                                text: backend.busy === "fetch" ? qsTr("Fetching %1…").arg(backend.remote)
+                                    : backend.busy === "pull" ? qsTr("Pulling %1…").arg(backend.remote)
+                                    : backend.busy === "push" ? qsTr("Pushing to %1…").arg(backend.remote)
+                                    : win.remoteAction === "push" ? qsTr("Push %1").arg(backend.remote)
                                     : win.remoteAction === "pull" ? qsTr("Pull %1").arg(backend.remote)
                                     : win.remoteAction === "publish" ? qsTr("Publish branch")
                                     : qsTr("Fetch %1").arg(backend.remote)
                                 onClicked: win.runRemoteAction()
-                                contentItem: Label {
-                                    text: suggestion.text
-                                    font.pixelSize: 13
-                                    font.bold: true
-                                    color: suggestion.highlighted ? theme.accentForeground : Format.fg(theme)
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
+                            }
+                            // The same thing from the keyboard.
+                            Row {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.topMargin: 12
+                                visible: suggestion.visible && !noChanges.remoteBusy
+                                spacing: 4
+                                Repeater {
+                                    model: noChanges.shortcut.split("+")
+                                    Rectangle {
+                                        required property string modelData
+                                        implicitWidth: Math.max(20, key.implicitWidth + 10)
+                                        implicitHeight: 20
+                                        radius: Math.min(4, theme.radius)
+                                        color: "transparent"
+                                        border.width: 1
+                                        border.color: Format.border(theme)
+                                        Label {
+                                            id: key
+                                            anchors.centerIn: parent
+                                            text: parent.modelData
+                                            font.pixelSize: 11
+                                            color: Format.subtle(theme)
+                                        }
+                                    }
                                 }
                             }
-                            Button {
+                            ActionButton {
                                 Layout.alignment: Qt.AlignHCenter
-                                Layout.topMargin: 4
-                                visible: backend.currentPath === ""
+                                Layout.topMargin: 22
+                                visible: noChanges.noRepo
+                                primary: true
+                                glyph: "\uf401"
                                 text: qsTr("Choose a repository")
-                                focusPolicy: Qt.NoFocus
-                                Material.roundedScale: theme.radius
-                                Material.elevation: 0
                                 onClicked: repositories.open()
                             }
                         }

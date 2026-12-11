@@ -14,6 +14,7 @@
         <file alias="WorktreePopup.qml">WorktreePopup.qml</file>
         <file alias="InputField.qml">InputField.qml</file>
         <file alias="Pill.qml">Pill.qml</file>
+        <file alias="ActionButton.qml">ActionButton.qml</file>
         <file alias="Avatar.qml">Avatar.qml</file>
         <file alias="PopupFrame.qml">PopupFrame.qml</file>
         <file alias="FileRow.qml">FileRow.qml</file>
