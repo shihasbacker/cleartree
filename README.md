@@ -1,7 +1,5 @@
 # Branchyard
 
-![Branchyard showing a changed file's diff](docs/screenshot.png)
-
 A window onto your git repositories, laid out like GitHub Desktop: pick a
 repository and a branch across the top, see what changed on the left, and
 the diff on the right. It finds every repository under `~/Documents` and
