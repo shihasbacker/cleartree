@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QUrl>
@@ -165,6 +166,11 @@ Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject 
 Backend::~Backend() {
     // The app quits only once every git command is done (each holds the event
     // loop open), so this only waits when a test drops a Backend mid-command.
+    if (m_clone) {
+        m_clone->disconnect(this);
+        m_clone->terminate();
+        m_clone->waitForFinished(5000);
+    }
     m_scan.waitForFinished();
     m_statuses.cancel();
     m_statuses.waitForFinished();
@@ -363,15 +369,27 @@ void Backend::rescan() {
     m_scan.setFuture(QtConcurrent::run(&Backend::scanRoots, m_roots));
 }
 
-bool Backend::addRoot(const QString &path) {
+QString Backend::expandPath(const QString &path) {
     QString local = path.trimmed();
     if (local.startsWith("file:"))
         local = QUrl(local).toLocalFile();
     if (local == "~" || local.startsWith("~/"))
         local = QDir::homePath() + local.mid(1);
+    if (local.isEmpty())
+        return {};
+    return QDir::cleanPath(QFileInfo(local).absoluteFilePath());
+}
+
+bool Backend::searched(const QString &path) const {
+    return std::any_of(m_roots.cbegin(), m_roots.cend(), [&path](const QString &root) {
+        return path == root || path.startsWith(root.endsWith('/') ? root : root + '/');
+    });
+}
+
+bool Backend::addRoot(const QString &path) {
+    const QString local = expandPath(path);
     if (local.isEmpty() || !QFileInfo(local).isDir())
         return false;
-    local = QDir::cleanPath(QFileInfo(local).absoluteFilePath());
     if (m_roots.contains(local))
         return false;
     m_roots << local;
@@ -399,6 +417,10 @@ void Backend::setFilePicker(FilePicker *picker) {
     connect(m_filePicker, &FilePicker::failed, this, &Backend::folderPickFailed);
     connect(m_filePicker, &FilePicker::folderSelected, this, [this](const QUrl &url) {
         const QString path = url.toLocalFile();
+        if (m_pickingCloneLocation) {
+            emit cloneLocationPicked(QDir::cleanPath(path));
+            return;
+        }
         if (!addRoot(path))
             emit folderPickFailed(m_roots.contains(QDir::cleanPath(path)) ? tr("That folder is already in the list")
                                                                          : tr("No such folder"));
@@ -406,7 +428,160 @@ void Backend::setFilePicker(FilePicker *picker) {
 }
 
 void Backend::browseFolder() {
+    m_pickingCloneLocation = false;
     m_filePicker->pickFolder(tr("Add a folder"));
+}
+
+// Cloning ----------------------------------------------------------------
+
+QString Backend::repositoryName(const QString &url) {
+    // What git clone names the folder: the last part of the URL, without a
+    // trailing slash, ".git" or "/.git".
+    QString name = url.trimmed();
+    while (name.endsWith('/'))
+        name.chop(1);
+    if (name.endsWith("/.git"))
+        name.chop(5);
+    if (name.endsWith(".git"))
+        name.chop(4);
+    while (name.endsWith('/'))
+        name.chop(1);
+    name = name.section(QRegularExpression("[/:]"), -1);
+    return name == "." || name == ".." ? QString() : name;
+}
+
+QString Backend::defaultCloneLocation() const {
+    return m_roots.isEmpty() ? QDir::homePath() + "/Code" : m_roots.constFirst();
+}
+
+QVariantMap Backend::clonePlan(const QString &url, const QString &location, const QString &name) const {
+    // https://, ssh://, git://, file:// or scp-like user@host:path.
+    static const QRegularExpression remote("^(?:(?:https?|ssh|git|file)://\\S+|[\\w.-]+@[\\w.-]+:\\S+)$");
+    const QString cleanName = name.trimmed();
+    const QString parent = expandPath(location);
+    const QString target = parent.isEmpty() || cleanName.isEmpty() ? QString() : QDir(parent).filePath(cleanName);
+    QString problem;
+    if (url.trimmed().isEmpty())
+        problem = tr("Enter the repository's URL");
+    else if (!remote.match(url.trimmed()).hasMatch())
+        problem = tr("Use an HTTPS or SSH URL, like git@github.com:owner/repo.git");
+    else if (parent.isEmpty())
+        problem = tr("Choose where to put it");
+    else if (cleanName.isEmpty())
+        problem = tr("Name the folder");
+    else if (cleanName.contains('/') || cleanName == "." || cleanName == "..")
+        problem = tr("A folder name can't contain /");
+    else if (QFileInfo(parent).exists() && !QFileInfo(parent).isDir())
+        problem = tr("%1 is a file, not a folder").arg(parent);
+    else if (QFileInfo(target).exists() && !QDir(target).isEmpty())
+        problem = tr("%1 already exists").arg(target);
+    return {{"target", target},
+            {"location", parent},
+            {"addsFolder", !parent.isEmpty() && !searched(parent)},
+            {"problem", problem}};
+}
+
+void Backend::cloneRepository(const QString &url, const QString &location, const QString &name) {
+    if (m_clone)
+        return;
+    const QVariantMap plan = clonePlan(url, location, name);
+    if (const QString problem = plan.value("problem").toString(); !problem.isEmpty()) {
+        emit cloneFailed(problem);
+        return;
+    }
+    const QString parent = plan.value("location").toString();
+    const QString target = plan.value("target").toString();
+    const bool addsFolder = plan.value("addsFolder").toBool();
+    if (!QDir().mkpath(parent)) {
+        emit cloneFailed(tr("Couldn't make the folder %1").arg(parent));
+        return;
+    }
+
+    m_clone = new QProcess(this);
+    m_cloneCancelled = false;
+    m_cloneProgress.clear();
+    m_clone->setWorkingDirectory(parent);
+    m_clone->setProcessEnvironment(gitEnvironment());
+    // Progress arrives on stderr as lines git rewrites with \r; the last one
+    // is shown, and the rest kept for a failure's message.
+    auto errors = std::make_shared<QByteArray>();
+    connect(m_clone, &QProcess::readyReadStandardError, this, [this, errors] {
+        const QByteArray chunk = m_clone->readAllStandardError();
+        errors->append(chunk);
+        if (errors->size() > 64000)
+            errors->remove(0, errors->size() - 64000);
+        const auto lines = QString::fromUtf8(chunk).split(QRegularExpression("[\\r\\n]"), Qt::SkipEmptyParts);
+        for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
+            const QString line = it->trimmed();
+            if (line.isEmpty())
+                continue;
+            if (line != m_cloneProgress) {
+                m_cloneProgress = line;
+                emit cloneProgressChanged();
+            }
+            break;
+        }
+    });
+    auto locker = std::make_shared<QEventLoopLocker>();
+    auto finish = [this, errors, locker, target, parent, url, addsFolder](int code) {
+        QProcess *process = m_clone;
+        m_clone = nullptr;
+        process->deleteLater();
+        m_cloneProgress.clear();
+        emit cloneProgressChanged();
+        emit cloningChanged();
+        if (m_cloneCancelled)
+            return;
+        if (code != 0) {
+            // git's own words, without the progress lines before them.
+            QStringList message;
+            for (const QString &line : QString::fromUtf8(*errors).split(QRegularExpression("[\\r\\n]"), Qt::SkipEmptyParts))
+                if (!line.startsWith("Cloning into") && !line.contains('%'))
+                    message << line.trimmed();
+            QString text = message.join('\n').trimmed();
+            if (text.isEmpty())
+                text = tr("git clone failed");
+            emit cloneFailed(text.size() > 2000 ? text.left(2000) + QStringLiteral("…") : text);
+            return;
+        }
+        // A repository not on GitHub is kept in the list, so it shows.
+        if (githubOwner("remote.origin.url " + url.toUtf8()).isEmpty() && !m_pinned.contains(target))
+            m_pinned << target;
+        if (addsFolder) {
+            m_roots << parent;
+            m_rootsChosen = true;
+            emit rootsChanged();
+        }
+        openRepository(target);
+        saveSettings();
+        rescan();
+        emit cloned(target);
+    };
+    connect(m_clone, &QProcess::finished, this, [finish](int code, QProcess::ExitStatus status) {
+        finish(status == QProcess::NormalExit ? code : -1);
+    });
+    connect(m_clone, &QProcess::errorOccurred, this, [this, finish, errors](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        errors->append("git could not be started. Is it installed?");
+        finish(-1);
+    });
+    emit cloningChanged();
+    m_clone->start("git", gitPrefix + QStringList{"clone", "--progress", "--", url.trimmed(), target});
+    m_clone->closeWriteChannel();
+}
+
+void Backend::cancelClone() {
+    if (!m_clone)
+        return;
+    m_cloneCancelled = true;
+    // SIGTERM, so git deletes the folder it was filling.
+    m_clone->terminate();
+}
+
+void Backend::browseCloneLocation() {
+    m_pickingCloneLocation = true;
+    m_filePicker->pickFolder(tr("Choose where to clone"));
 }
 
 void Backend::refreshRepositoryStatuses() {

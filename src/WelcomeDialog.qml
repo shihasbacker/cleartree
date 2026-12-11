@@ -5,7 +5,8 @@ import QtQuick.Layouts
 import "Format.js" as Format
 
 // Shown while no folder is searched for repositories: on the first run, and
-// after the last folder is removed. Closes once a folder is added.
+// after the last folder is removed. Closes once a folder is added, or a
+// clone has made one.
 Popup {
     id: root
     modal: true
@@ -17,7 +18,7 @@ Popup {
     readonly property color muted: Format.muted(theme)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
-    onOpened: adder.reset()
+    onOpened: source.reset()
 
     ColumnLayout {
         width: root.availableWidth
@@ -50,17 +51,17 @@ Popup {
         Label {
             Layout.fillWidth: true
             horizontalAlignment: Text.AlignHCenter
-            text: qsTr("Pick a folder that holds your git repositories. Cleartree lists the ones on GitHub, and can show the others too. You can add more folders later in Settings.")
+            text: qsTr("Pick a folder that holds your git repositories, or clone one from its URL. Cleartree lists the ones on GitHub, and can show the others too. You can add more folders later in Settings.")
             wrapMode: Text.Wrap
             font.pixelSize: 13
             lineHeight: 1.25
             color: root.muted
         }
         Item { implicitHeight: 2 }
-        FolderAdder {
-            id: adder
+        FolderSource {
+            id: source
             Layout.fillWidth: true
-            browseFirst: true
+            primary: true
         }
 
         // The look can be chosen right away; Settings has it too.

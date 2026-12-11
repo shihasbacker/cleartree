@@ -642,6 +642,94 @@ private slots:
         QVERIFY(first.repositories().isEmpty());
     }
 
+    void repositoryNamesComeFromTheUrl() {
+        QCOMPARE(Backend::repositoryName("git@github.com:acme/project.git"), QString("project"));
+        QCOMPARE(Backend::repositoryName("https://github.com/acme/project"), QString("project"));
+        QCOMPARE(Backend::repositoryName("https://github.com/acme/project.git/"), QString("project"));
+        QCOMPARE(Backend::repositoryName("ssh://git@host:22/srv/repos/tool/.git"), QString("tool"));
+        QCOMPARE(Backend::repositoryName("host:project"), QString("project"));
+        QCOMPARE(Backend::repositoryName(""), QString());
+    }
+
+    void clonesIntoANewOrSearchedFolder() {
+        QTemporaryDir root;
+        const QString source = makeRepository(root.filePath("source/tool"));
+        const QString url = QUrl::fromLocalFile(source).toString();
+        QDir().mkpath(root.filePath("code"));
+        Backend backend({root.filePath("code")}, root.filePath("settings.json"));
+        QTRY_VERIFY(!backend.scanning());
+        QCOMPARE(backend.defaultCloneLocation(), root.filePath("code"));
+
+        // The plan says what's missing before anything runs.
+        auto problem = [&](const QString &u, const QString &location, const QString &name) {
+            return backend.clonePlan(u, location, name).value("problem").toString();
+        };
+        QVERIFY(!problem("", root.filePath("code"), "tool").isEmpty());
+        QVERIFY(!problem("not a url", root.filePath("code"), "tool").isEmpty());
+        QVERIFY(!problem(url, "", "tool").isEmpty());
+        QVERIFY(!problem(url, root.filePath("code"), "").isEmpty());
+        QVERIFY(!problem(url, root.filePath("code"), "a/b").isEmpty());
+        QVERIFY(problem("git@github.com:acme/tool.git", root.filePath("code"), "tool").isEmpty());
+        QVERIFY(problem(url, root.filePath("code"), "tool").isEmpty());
+
+        // Into a folder already searched: no new folder, and it opens.
+        QVariantMap plan = backend.clonePlan(url, root.filePath("code"), "tool");
+        QCOMPARE(plan.value("target").toString(), root.filePath("code/tool"));
+        QVERIFY(!plan.value("addsFolder").toBool());
+        QSignalSpy cloned(&backend, &Backend::cloned);
+        QSignalSpy failed(&backend, &Backend::cloneFailed);
+        backend.cloneRepository(url, root.filePath("code"), "tool");
+        QVERIFY(backend.cloning());
+        QTRY_COMPARE(cloned.count(), 1);
+        QVERIFY(!backend.cloning());
+        QCOMPARE(cloned.last().first().toString(), root.filePath("code/tool"));
+        QVERIFY(QFileInfo(root.filePath("code/tool/readme.md")).isFile());
+        QCOMPARE(backend.currentPath(), root.filePath("code/tool"));
+        QCOMPARE(backend.roots(), QStringList({root.filePath("code")}));
+        // It isn't on GitHub, so it is kept in the list.
+        QTRY_VERIFY(!backend.scanning());
+        QCOMPARE(names(backend.repositories()), QStringList({"tool"}));
+
+        // The same place again is refused: the folder is there now.
+        QVERIFY(!problem(url, root.filePath("code"), "tool").isEmpty());
+        backend.cloneRepository(url, root.filePath("code"), "tool");
+        QCOMPARE(failed.count(), 1);
+
+        // Into a new folder, made on the way, which is searched from then on.
+        const QString fresh = root.filePath("elsewhere/deeper");
+        plan = backend.clonePlan(url, fresh, "copy");
+        QVERIFY(plan.value("addsFolder").toBool());
+        backend.cloneRepository(url, fresh, "copy");
+        QTRY_COMPARE(cloned.count(), 2);
+        QCOMPARE(backend.roots(), QStringList({root.filePath("code"), fresh}));
+        QCOMPARE(backend.currentPath(), fresh + "/copy");
+        QTRY_VERIFY(!backend.scanning());
+        QCOMPARE(names(backend.repositories()), QStringList({"copy", "tool"}));
+        // A folder inside one searched isn't added again.
+        QVERIFY(!backend.clonePlan(url, fresh + "/inner", "x").value("addsFolder").toBool());
+
+        // A clone git can't make says why in git's words, and leaves nothing.
+        backend.cloneRepository(QUrl::fromLocalFile(root.filePath("missing")).toString(), fresh, "gone");
+        QTRY_COMPARE(failed.count(), 2);
+        QVERIFY(!failed.last().first().toString().isEmpty());
+        QVERIFY(!QFileInfo::exists(fresh + "/gone"));
+
+        // Saved with the folders, so the next start searches them too.
+        Backend again({}, root.filePath("settings.json"));
+        QCOMPARE(again.roots(), QStringList({root.filePath("code"), fresh}));
+        QTRY_VERIFY(!again.scanning());
+
+        // Browse for the location answers the clone, not the folder list.
+        auto *picker = new FakePicker;
+        backend.setFilePicker(picker);
+        QSignalSpy picked(&backend, &Backend::cloneLocationPicked);
+        picker->answer = root.filePath("source");
+        backend.browseCloneLocation();
+        QCOMPARE(picked.count(), 1);
+        QCOMPARE(picked.last().first().toString(), root.filePath("source"));
+        QCOMPARE(backend.roots().size(), 2);
+    }
+
     void themeModeOverridesOnlyWhenItDiffers() {
         QTemporaryDir dir;
         QVERIFY(QDir(dir.path()).mkpath("theme"));
@@ -663,12 +751,25 @@ private slots:
     }
 
     void themeFallsBack() {
+        // Without Omarchy, Cleartree's own palettes, in the mode asked for;
+        // the offscreen desktop has no preference, so "system" is dark.
         QTemporaryDir dir;
         Theme theme(dir.path());
-        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QVERIFY(!theme.omarchy());
+        QCOMPARE(theme.accent(), QColor("#4493f8"));
         QCOMPARE(theme.accentForeground(), QColor("black"));
         QVERIFY(!theme.light());
         QCOMPARE(theme.radius(), 0);
+        theme.setMode("light");
+        QVERIFY(theme.light());
+        QCOMPARE(theme.background(), QColor("#ffffff"));
+        theme.setMode("dark");
+        QCOMPARE(theme.background(), QColor("#0d1117"));
+
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\n"));
+        Theme omarchy(dir.path());
+        QVERIFY(omarchy.omarchy());
     }
 
     void themeReadsThePalette() {
@@ -904,7 +1005,7 @@ private slots:
         for (const char c : QByteArray("Greet again"))
             QTest::keyClick(window, c);
         QTRY_VERIFY(button->property("enabled").toBool());
-        // The caption reads on the accent: black on the fallback yellow.
+        // The caption reads on the accent: black on Cleartree's own blue.
         QCOMPARE(button->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
                  theme.accentForeground());
         QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
@@ -1138,6 +1239,32 @@ private slots:
         QTRY_VERIFY(!welcome->property("visible").toBool());
         // It offers the look too.
         QVERIFY(item(welcomeContent, "appearance-dark"));
+
+        // Or a clone from a URL, into a folder made for it and searched from
+        // then on, which closes it too.
+        backend.removeRoot(dir.filePath("repos"));
+        QTRY_VERIFY(welcome->property("opened").toBool());
+        const auto click = [&](QQuickItem *target) {
+            QTRY_VERIFY(target->isVisible() && target->width() > 0);
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
+        };
+        QVERIFY(!item(welcomeContent, "cloneUrl")->isVisible());
+        click(item(welcomeContent, "source-clone"));
+        auto *cloneButton = item(welcomeContent, "cloneButton");
+        QTRY_VERIFY(item(welcomeContent, "cloneUrl")->isVisible());
+        QVERIFY(!folderPath->isVisible());
+        QVERIFY(!cloneButton->property("enabled").toBool());
+        item(welcomeContent, "cloneUrl")->setProperty("text", QUrl::fromLocalFile(repo).toString());
+        QCOMPARE(item(welcomeContent, "cloneName")->property("text").toString(), QString("project"));
+        item(welcomeContent, "cloneLocation")->setProperty("text", dir.filePath("cloned"));
+        QTRY_VERIFY(cloneButton->property("enabled").toBool());
+        QCOMPARE(item(welcomeContent, "clonePlan")->property("text").toString(),
+                 QString("Clones into %1").arg(dir.filePath("cloned/project")));
+        click(cloneButton);
+        QTRY_VERIFY(!welcome->property("visible").toBool());
+        QCOMPARE(backend.roots(), QStringList{dir.filePath("cloned")});
+        QTRY_COMPARE(backend.currentPath(), dir.filePath("cloned/project"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

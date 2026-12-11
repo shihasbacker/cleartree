@@ -31,6 +31,10 @@ class Backend : public QObject {
     Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
     // The folders searched for repositories; the user can add and remove them.
     Q_PROPERTY(QStringList roots READ roots NOTIFY rootsChanged)
+    // A clone running in the background, and the last line git printed
+    // about it ("Receiving objects:  45% (450/1000)").
+    Q_PROPERTY(bool cloning READ cloning NOTIFY cloningChanged)
+    Q_PROPERTY(QString cloneProgress READ cloneProgress NOTIFY cloneProgressChanged)
 
     // The open repository.
     Q_PROPERTY(QString currentPath READ currentPath NOTIFY currentChanged)
@@ -133,6 +137,8 @@ public:
     QString stashDiffNote() const { return m_stashDiffNote; }
     QString busy() const { return m_busy; }
     QString error() const { return m_error; }
+    bool cloning() const { return m_clone != nullptr; }
+    QString cloneProgress() const { return m_cloneProgress; }
 
     Q_INVOKABLE void rescan();
     // Adds a folder to search (a path, ~/path or file:// URL), or stops
@@ -143,6 +149,27 @@ public:
     // Asks for a folder with the desktop's chooser and adds it; a folder that
     // can't be added, or a chooser that fails, says why in folderPickFailed.
     Q_INVOKABLE void browseFolder();
+    // Cloning: a URL goes into a new folder named after the repository,
+    // inside location (a path, ~/path or file:// URL), which is made if it
+    // isn't there. clonePlan says what a clone would do, for the window to
+    // show before it starts: target (the folder it makes), addsFolder
+    // (whether location becomes a folder Cleartree searches, because none it
+    // searches holds it yet) and problem (why it can't start, or empty).
+    Q_INVOKABLE QVariantMap clonePlan(const QString &url, const QString &location, const QString &name) const;
+    // Clones, then searches its location if needed and opens the new
+    // repository; cloned or cloneFailed says how it went.
+    Q_INVOKABLE void cloneRepository(const QString &url, const QString &location, const QString &name);
+    // Stops a running clone; git removes the half-made folder itself.
+    Q_INVOKABLE void cancelClone();
+    // Where a clone goes unless the user says otherwise: the first folder
+    // searched, else ~/Code.
+    Q_INVOKABLE QString defaultCloneLocation() const;
+    // Asks for the clone's location with the desktop's chooser, which can
+    // also make a new folder; the answer arrives in cloneLocationPicked.
+    Q_INVOKABLE void browseCloneLocation();
+    // The folder name git would give a clone of url: "repo" for
+    // git@github.com:owner/repo.git; empty when there is none.
+    Q_INVOKABLE static QString repositoryName(const QString &url);
     // Keeps a repository that isn't on GitHub in the list, or stops keeping it.
     Q_INVOKABLE void setPinned(const QString &path, bool pinned);
     Q_INVOKABLE void openRepository(const QString &path);
@@ -202,6 +229,11 @@ signals:
     void repositoriesChanged();
     void rootsChanged();
     void folderPickFailed(const QString &message);
+    void cloningChanged();
+    void cloneProgressChanged();
+    void cloned(const QString &path);
+    void cloneFailed(const QString &message);
+    void cloneLocationPicked(const QString &path);
     void scanningChanged();
     void currentChanged();
     void worktreesChanged();
@@ -246,6 +278,9 @@ private:
     void loadStashDiff();
     void discard(const QVariantList &changes);
     void publishRepositories();
+    // A path as the user may type it (~/path, file:// URL), absolute and clean.
+    static QString expandPath(const QString &path);
+    bool searched(const QString &path) const;
 
     QStringList m_roots;
     QString m_settingsPath;
@@ -260,6 +295,11 @@ private:
     // Whether the user chose the folders, so they are saved.
     bool m_rootsChosen = false;
     FilePicker *m_filePicker = nullptr;
+    // The chooser was opened for a clone's location, not a folder to search.
+    bool m_pickingCloneLocation = false;
+    class QProcess *m_clone = nullptr;
+    bool m_cloneCancelled = false;
+    QString m_cloneProgress;
     QFutureWatcher<QVariantList> m_scan;
     QFutureWatcher<QPair<QString, Status>> m_statuses;
     QTimer m_publishRepositories;

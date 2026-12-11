@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import "Format.js" as Format
 
 // Settings: light, dark or the system's look, and the folders searched for
-// repositories.
+// repositories, with a way to add one or clone a repository into one.
 Dialog {
     id: root
     modal: true
@@ -18,7 +18,14 @@ Dialog {
     readonly property color muted: Format.muted(theme)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
-    onOpened: adder.reset()
+    onOpened: source.reset()
+
+    // A finished clone is open in the window, so Settings steps aside.
+    Connections {
+        target: backend
+        enabled: root.opened
+        function onCloned() { root.close() }
+    }
 
     ColumnLayout {
         width: root.availableWidth
@@ -39,7 +46,9 @@ Dialog {
         }
         Label {
             Layout.fillWidth: true
-            text: theme.mode === "system" ? qsTr("Follows your Omarchy theme.")
+            text: !theme.omarchy ? (theme.mode === "system" ? qsTr("Follows your system's light or dark setting.")
+                                                            : qsTr("Uses Cleartree's own colors."))
+                : theme.mode === "system" ? qsTr("Follows your Omarchy theme.")
                                           : qsTr("Uses your Omarchy theme when it matches, and Cleartree's own colors otherwise.")
             wrapMode: Text.Wrap
             font.pixelSize: 12
@@ -141,9 +150,10 @@ Dialog {
             }
         }
 
-        FolderAdder {
-            id: adder
+        FolderSource {
+            id: source
             Layout.fillWidth: true
+            Layout.topMargin: 4
         }
     }
 

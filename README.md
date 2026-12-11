@@ -30,6 +30,12 @@ helpers and hooks work exactly as they do in a terminal. Git is never left
 waiting for a password: a remote that asks for one fails with a note to sign
 in once from a terminal.
 
+To get a repository that isn't on disk yet, choose **Clone from URL** in the
+welcome window or in Settings: paste an HTTPS or SSH URL and choose where it
+goes, either one of the folders Cleartree already searches or any other folder
+(Browse can make a new one). Cleartree clones it there, searches that folder
+from then on if it didn't already, and opens the new repository.
+
 `cleartree <folder>` opens that repository; otherwise it opens the last one.
 
 ## Shortcuts

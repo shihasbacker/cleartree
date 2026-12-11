@@ -4,6 +4,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QStyleHints>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -13,7 +15,8 @@
 
 namespace {
 
-// Without Omarchy: a dark surface and Omarchy's fallback yellow.
+// For a color an Omarchy theme leaves out: a dark surface and Omarchy's
+// fallback yellow.
 const QHash<QString, QColor> &fallbackColors() {
     static const QHash<QString, QColor> colors{
         {"accent", QColor("#FFD60A")},  {"background", QColor("#0e0e10")}, {"foreground", QColor("#e6e6e9")},
@@ -69,6 +72,14 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
+    // Without Omarchy, "system" follows the desktop switching light and dark.
+    if (qGuiApp)
+        connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
+            if (omarchy() || m_mode != "system")
+                return;
+            apply();
+            emit changed();
+        });
 
     // Corners follow Hyprland's effective rounding, which themes and personal
     // overrides can both set, so ask hyprctl rather than reading its config.
@@ -153,9 +164,15 @@ void Theme::setMode(const QString &mode) {
 }
 
 // The palette the window shows: the Omarchy theme's, unless the mode asks
-// for the other brightness.
+// for the other brightness. Without Omarchy, Cleartree's own, in the
+// brightness the mode asks for or, for "system", the desktop prefers.
 void Theme::apply() {
-    if (m_mode == "system" || (m_mode == "light") == m_themeLight) {
+    if (m_themeColors.isEmpty()) {
+        const bool desktopLight =
+            qGuiApp && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light;
+        m_light = m_mode == "system" ? desktopLight : m_mode == "light";
+        m_colors = builtInColors(m_light);
+    } else if (m_mode == "system" || (m_mode == "light") == m_themeLight) {
         m_colors = m_themeColors;
         m_light = m_themeLight;
     } else {

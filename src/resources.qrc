@@ -22,6 +22,9 @@
         <file alias="SettingsDialog.qml">SettingsDialog.qml</file>
         <file alias="FolderAdder.qml">FolderAdder.qml</file>
         <file alias="AppearanceSwitch.qml">AppearanceSwitch.qml</file>
+        <file alias="SegmentedSwitch.qml">SegmentedSwitch.qml</file>
+        <file alias="FolderSource.qml">FolderSource.qml</file>
+        <file alias="CloneAdder.qml">CloneAdder.qml</file>
         <file alias="WelcomeDialog.qml">WelcomeDialog.qml</file>
         <file alias="cleartree.svg">../share/cleartree.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>

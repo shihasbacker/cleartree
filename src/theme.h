@@ -10,7 +10,8 @@
 #include <QVariantMap>
 
 // Follows the Omarchy theme live: its whole palette, whether it is light or
-// dark, and Hyprland's window rounding as radius.
+// dark, and Hyprland's window rounding as radius. Without Omarchy it uses
+// Cleartree's own palettes, light or dark as the desktop prefers.
 class Theme : public QObject {
     Q_OBJECT
     Q_PROPERTY(QColor accent READ accent NOTIFY changed)
@@ -20,9 +21,12 @@ class Theme : public QObject {
     Q_PROPERTY(QVariantMap colors READ colors NOTIFY changed)
     Q_PROPERTY(bool light READ light NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
-    // "system" follows the Omarchy theme; "light" and "dark" keep it only
+    // "system" follows the Omarchy theme, or without one the desktop's light
+    // or dark preference; "light" and "dark" keep the Omarchy theme only
     // while it matches, and use Cleartree's own palette otherwise.
     Q_PROPERTY(QString mode READ mode WRITE setMode NOTIFY changed)
+    // Whether an Omarchy theme was found to follow.
+    Q_PROPERTY(bool omarchy READ omarchy NOTIFY changed)
 
 public:
     // Tests pass a temp directory, a fake hyprctl, and their own event socket.
@@ -38,6 +42,7 @@ public:
     bool light() const { return m_light; }
     int radius() const { return m_radius; }
     QString mode() const { return m_mode; }
+    bool omarchy() const { return !m_themeColors.isEmpty(); }
     void setMode(const QString &mode);
 
     struct Palette {
