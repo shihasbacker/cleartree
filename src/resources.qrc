@@ -1,0 +1,25 @@
+<RCC>
+    <qresource prefix="/">
+        <file alias="Main.qml">Main.qml</file>
+        <file alias="Format.js">Format.js</file>
+        <file alias="ToolbarButton.qml">ToolbarButton.qml</file>
+        <file alias="StatusBadge.qml">StatusBadge.qml</file>
+        <file alias="TickBox.qml">TickBox.qml</file>
+        <file alias="DiffView.qml">DiffView.qml</file>
+        <file alias="ChangesPane.qml">ChangesPane.qml</file>
+        <file alias="HistoryList.qml">HistoryList.qml</file>
+        <file alias="CommitPane.qml">CommitPane.qml</file>
+        <file alias="RepositoryPopup.qml">RepositoryPopup.qml</file>
+        <file alias="BranchPopup.qml">BranchPopup.qml</file>
+        <file alias="WorktreePopup.qml">WorktreePopup.qml</file>
+        <file alias="InputField.qml">InputField.qml</file>
+        <file alias="Pill.qml">Pill.qml</file>
+        <file alias="Avatar.qml">Avatar.qml</file>
+        <file alias="PopupFrame.qml">PopupFrame.qml</file>
+        <file alias="FileRow.qml">FileRow.qml</file>
+        <file alias="PaneHandle.qml">PaneHandle.qml</file>
+        <file alias="branchyard.svg">../share/branchyard.svg</file>
+        <file alias="i18n/en.json">i18n/en.json</file>
+        <file alias="i18n/da.json">i18n/da.json</file>
+    </qresource>
+</RCC>

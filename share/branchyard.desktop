@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Branchyard
+Comment=See your git repositories' changes, history, branches and worktrees
+Comment[da]=Se dine git-repositories' ændringer, historik, grene og worktrees
+Exec=branchyard %f
+Icon=branchyard
+Terminal=false
+Categories=Development;RevisionControl;
+Keywords=git;branch;commit;diff;worktree;
+StartupWMClass=branchyard

@@ -1,0 +1,949 @@
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QProcess>
+#include <QDateTime>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QRegularExpression>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include "backend.h"
+#include "theme.h"
+#include "translator.h"
+
+namespace {
+
+bool write(const QString &path, const QByteArray &contents) {
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size();
+}
+
+int lines(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll().count('\n') : 0;
+}
+
+// The window's item with this objectName. What a Repeater, ListView or Loader
+// makes isn't a QObject child of the window, so findChild never finds it; walk
+// the items instead. Popups aren't items: find those with findChild.
+QQuickItem *item(QQuickItem *from, const QString &name) {
+    for (auto *child : from->childItems()) {
+        if (child->objectName() == name)
+            return child;
+        if (auto *found = item(child, name))
+            return found;
+    }
+    return nullptr;
+}
+
+// A hyprctl that answers with response.json beside it and counts its calls.
+QString fakeHyprctl(const QString &directory) {
+    const QString command = directory + "/hyprctl";
+    write(command, "#!/bin/bash\necho >> '" + directory.toUtf8() + "/calls'\ncat '" + directory.toUtf8()
+                       + "/response.json'\n");
+    QFile::setPermissions(command, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return command;
+}
+
+// Runs git in a test repository and returns its output; a failure fails
+// the test that asked.
+QByteArray git(const QString &dir, const QStringList &args) {
+    QProcess process;
+    process.setWorkingDirectory(dir);
+    process.start("git", args);
+    process.closeWriteChannel();
+    if (!process.waitForFinished(30000) || process.exitCode() != 0)
+        qWarning().noquote() << "git" << args.join(' ') << "failed:" << process.readAllStandardError();
+    return process.readAllStandardOutput();
+}
+
+// A repository with one commit on main.
+QString makeRepository(const QString &path) {
+    QDir().mkpath(path);
+    git(path, {"init", "-q", "-b", "main"});
+    write(path + "/readme.md", "hello\n");
+    git(path, {"add", "."});
+    git(path, {"commit", "-q", "-m", "First"});
+    return path;
+}
+
+// A literal with NULs in it, whole.
+template <size_t N>
+QByteArray bytes(const char (&literal)[N]) {
+    return QByteArray(literal, N - 1);
+}
+
+QStringList names(const QVariantList &list, const QString &key = "name") {
+    QStringList result;
+    for (const QVariant &entry : list)
+        result << entry.toMap().value(key).toString();
+    return result;
+}
+
+QJsonObject readCatalog(const QString &path) {
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject();
+}
+
+// The placeholders in a text, sorted: %1 to %99, and the count (%n, %Ln).
+QStringList placeholders(const QString &text) {
+    static const QRegularExpression placeholder("%L?(?:[1-9][0-9]?|n)");
+    QStringList found;
+    for (auto it = placeholder.globalMatch(text); it.hasNext();)
+        found << it.next().captured();
+    found.sort();
+    return found;
+}
+
+// Every text the sources hand to qsTr() or tr(), and whether a call passes it
+// a count. It walks the code a token at a time, so a string never hides a
+// comment or the other way round, C++'s adjacent literals join, and QML's
+// single quotes count. A text that isn't a literal can't be in a catalog.
+QMap<QString, bool> translatables(const QString &folder, QStringList *problems) {
+    QMap<QString, bool> found;
+    for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml", "*.js", "*.cpp", "*.h"}, QDir::Files)) {
+        QFile file(info.filePath());
+        if (!file.open(QIODevice::ReadOnly))
+            continue;
+        const QString code = QString::fromUtf8(file.readAll());
+        qsizetype i = 0;
+        auto literal = [&](QString *text) {
+            const QChar quote = code[i++];
+            for (; i < code.size() && code[i] != quote; ++i) {
+                if (code[i] == '\\' && i + 1 < code.size()) {
+                    const QChar escaped = code[++i];
+                    const int digits = escaped == 'u' ? 4 : escaped == 'x' ? 2 : 0;
+                    bool hex = false;
+                    const ushort unit = code.mid(i + 1, digits).toUShort(&hex, 16);
+                    if (digits && hex) {
+                        *text += QChar(unit);
+                        i += digits;
+                    } else {
+                        *text += escaped == 'n' ? QChar('\n') : escaped == 't' ? QChar('\t') : escaped;
+                    }
+                } else {
+                    *text += code[i];
+                }
+            }
+            ++i;
+        };
+        auto skipSpace = [&] {
+            while (i < code.size() && code[i].isSpace())
+                ++i;
+        };
+        while (i < code.size()) {
+            const QChar c = code[i];
+            if (code.mid(i, 2) == "//") {
+                i = code.indexOf('\n', i);
+                if (i < 0)
+                    break;
+            } else if (code.mid(i, 2) == "/*") {
+                i = code.indexOf("*/", i + 2);
+                if (i < 0)
+                    break;
+                i += 2;
+            } else if (c == '"' || c == '\'') {
+                QString skipped;
+                literal(&skipped);
+            } else if (c.isLetter() || c == '_') {
+                const qsizetype start = i;
+                while (i < code.size() && (code[i].isLetterOrNumber() || code[i] == '_'))
+                    ++i;
+                const QString word = code.mid(start, i - start);
+                skipSpace();
+                if ((word != "qsTr" && word != "tr") || i >= code.size() || code[i] != '(')
+                    continue;
+                ++i;
+                skipSpace();
+                if (i >= code.size() || (code[i] != '"' && code[i] != '\'')) {
+                    *problems << info.fileName() + ": not a literal: " + code.mid(start, 40);
+                    continue;
+                }
+                QString text;
+                do {
+                    literal(&text);
+                    skipSpace();
+                } while (i < code.size() && code[i] == '"');
+                // The arguments after the text, to the call's closing parenthesis.
+                int depth = 0, commas = 0;
+                while (i < code.size()) {
+                    const QChar d = code[i];
+                    if (d == '"' || d == '\'') {
+                        QString skipped;
+                        literal(&skipped);
+                        continue;
+                    }
+                    if (d == '(' || d == '[' || d == '{')
+                        ++depth;
+                    else if ((d == ')' || d == ']' || d == '}') && depth-- == 0)
+                        break;
+                    else if (d == ',' && depth == 0)
+                        ++commas;
+                    ++i;
+                }
+                found[text] = found.value(text) || commas >= 2;
+            } else {
+                ++i;
+            }
+        }
+    }
+    return found;
+}
+
+} // namespace
+
+class BranchyardTests : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase() {
+        QQuickStyle::setStyle("Material");
+        // The window keeps its layout through QSettings; never in the user's.
+        QStandardPaths::setTestModeEnabled(true);
+        // The tests' git never reads the user's own configuration, and
+        // always knows who is committing.
+        QVERIFY(m_home.isValid());
+        write(m_home.filePath("gitconfig"), "[user]\n\tname = Test\n\temail = test@example.com\n"
+                                            "[init]\n\tdefaultBranch = main\n");
+        qputenv("GIT_CONFIG_GLOBAL", m_home.filePath("gitconfig").toUtf8());
+        qputenv("GIT_CONFIG_NOSYSTEM", "1");
+    }
+
+    void statusIsParsed() {
+        const QByteArray out = bytes("# branch.oid abc\0# branch.head main\0# branch.upstream origin/main\0"
+                                          "# branch.ab +2 -1\0"
+                                          "1 .M N... 100644 100644 100644 aaa bbb src/a file.txt\0"
+                                          "2 R. N... 100644 100644 100644 aaa bbb R100 new.txt\0old.txt\0"
+                                          "? untracked.txt\0"
+                                          "u UU N... 100644 100644 100644 100644 a b c both.txt\0");
+        const Backend::Status status = Backend::parseStatus(out);
+        QCOMPARE(status.branch, QString("main"));
+        QCOMPARE(status.upstream, QString("origin/main"));
+        QCOMPARE(status.ahead, 2);
+        QCOMPARE(status.behind, 1);
+        QCOMPARE(names(status.changes, "path"), (QStringList{"src/a file.txt", "new.txt", "untracked.txt", "both.txt"}));
+        QCOMPARE(names(status.changes, "status"), (QStringList{"M", "R", "A", "U"}));
+        QCOMPARE(status.changes[1].toMap().value("oldPath").toString(), QString("old.txt"));
+        QVERIFY(status.changes[2].toMap().value("untracked").toBool());
+
+        const Backend::Status fresh = Backend::parseStatus(bytes("# branch.oid (initial)\0# branch.head main\0"));
+        QVERIFY(fresh.unborn);
+        const Backend::Status detached = Backend::parseStatus(bytes("# branch.head (detached)\0"));
+        QVERIFY(detached.detached);
+        QVERIFY(detached.branch.isEmpty());
+    }
+
+    void diffIsNumbered() {
+        QString note;
+        const QVariantList lines = Backend::parseDiff("diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n"
+                                                      "@@ -3,3 +3,3 @@ intro\n keep\n-old\n+new\n keep\n"
+                                                      "\\ No newline at end of file\n",
+                                                      &note);
+        QVERIFY(note.isEmpty());
+        QCOMPARE(lines.size(), 6);
+        QCOMPARE(lines[0].toMap().value("k").toString(), QString("h"));
+        QCOMPARE(lines[2].toMap().value("k").toString(), QString("-"));
+        QCOMPARE(lines[2].toMap().value("o").toInt(), 4);
+        QCOMPARE(lines[3].toMap().value("n").toInt(), 4);
+        QCOMPARE(lines[3].toMap().value("t").toString(), QString("new"));
+        QCOMPARE(lines[5].toMap().value("k").toString(), QString("\\"));
+
+        Backend::parseDiff("diff --git a/x b/x\nBinary files a/x and b/x differ\n", &note);
+        QCOMPARE(note, QString("binary"));
+        Backend::parseDiff("diff --git a/x b/x\nold mode 100644\nnew mode 100755\n", &note);
+        QCOMPARE(note, QString("empty"));
+    }
+
+    void githubOwnersAreRead() {
+        QCOMPARE(Backend::githubOwner("remote.origin.url git@github.com:acme-labs/app.git\n"), QString("acme-labs"));
+        QCOMPARE(Backend::githubOwner("remote.origin.url https://token@github.com/shihasbacker/site\n"),
+                 QString("shihasbacker"));
+        // origin wins over the other remotes, wherever it is listed.
+        QCOMPARE(Backend::githubOwner("remote.upstream.url https://github.com/upstream/app\n"
+                                      "remote.origin.url ssh://git@github.com/mine/app.git\n"),
+                 QString("mine"));
+        QCOMPARE(Backend::githubOwner("remote.origin.url https://git.example.com:51880/team/app.git\n"), QString());
+        QCOMPARE(Backend::githubOwner(""), QString());
+    }
+
+    void scanGroupsRepositoriesByGitHubOwner() {
+        QTemporaryDir root;
+        git(makeRepository(root.filePath("work/beta")), {"remote", "add", "origin", "git@github.com:acme/beta.git"});
+        git(makeRepository(root.filePath("work/alpha")), {"remote", "add", "origin", "https://github.com/zed/alpha"});
+        git(makeRepository(root.filePath("solo")), {"remote", "add", "origin", "https://github.com/acme/solo"});
+        git(makeRepository(root.filePath("local")), {"remote", "add", "origin", "https://git.example.com/x/local"});
+        git(root.filePath("work/beta"), {"worktree", "add", "-q", "-b", "feature", root.filePath("work/beta-feature")});
+        // Neither a dependency's repository nor a hidden folder is the user's.
+        makeRepository(root.filePath("app/node_modules/dep"));
+        makeRepository(root.filePath(".cache/thing"));
+
+        // The most recently used worktree comes first.
+        git(root.filePath("work/beta"), {"worktree", "add", "-q", "-b", "later", root.filePath("work/beta-later")});
+        const auto age = [&](const QString &name, int daysAgo) {
+            const QDateTime when = QDateTime::currentDateTime().addDays(-daysAgo);
+            for (const char *file : {"HEAD", "index", "logs/HEAD"}) {
+                QFile f(root.filePath("work/beta/.git/worktrees/" + name + "/" + file));
+                if (f.exists()) {
+                    QVERIFY(f.open(QIODevice::ReadWrite));
+                    QVERIFY(f.setFileTime(when, QFileDevice::FileModificationTime));
+                }
+            }
+        };
+        age("beta-feature", 1);
+        age("beta-later", 5);
+
+        QVariantList found = Backend::scanRoots({root.path()});
+        QCOMPARE(names(found), (QStringList{"beta", "beta-feature", "beta-later", "solo", "alpha", "local"}));
+        QCOMPARE(names(found, "group"), (QStringList{"acme", "acme", "acme", "acme", "zed", ""}));
+        age("beta-later", 0);
+        found = Backend::scanRoots({root.path()});
+        QCOMPARE(names(found), (QStringList{"beta", "beta-later", "beta-feature", "solo", "alpha", "local"}));
+        const QVariantMap worktree = found[1].toMap();
+        QVERIFY(worktree.value("worktree").toBool());
+        QCOMPARE(worktree.value("parentPath").toString(), root.filePath("work/beta"));
+        QCOMPARE(found[0].toMap().value("folder").toString(), QFileInfo(root.path()).fileName() + "/work");
+    }
+
+    void onlyGitHubAndAddedRepositoriesAreListed() {
+        QTemporaryDir root;
+        git(makeRepository(root.filePath("hub")), {"remote", "add", "origin", "git@github.com:acme/hub.git"});
+        const QString local = makeRepository(root.filePath("local"));
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_VERIFY(!backend.scanning() && !backend.repositories().isEmpty());
+        QCOMPARE(names(backend.repositories()), QStringList{"hub"});
+        QCOMPARE(backend.hiddenCount(), 1);
+
+        backend.setShowAll(true);
+        QCOMPARE(names(backend.repositories()), (QStringList{"hub", "local"}));
+        backend.setPinned(local, true);
+        backend.setShowAll(false);
+        QCOMPARE(names(backend.repositories()), (QStringList{"hub", "local"}));
+        QCOMPARE(backend.hiddenCount(), 0);
+
+        // Added repositories are remembered.
+        Backend again({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(names(again.repositories()), (QStringList{"hub", "local"}));
+    }
+
+    void commitsOnlyTheTickedFiles() {
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.currentPath(), repo);
+        QTRY_COMPARE(backend.branch(), QString("main"));
+
+        write(repo + "/readme.md", "hello\nworld\n");
+        write(repo + "/notes.txt", "draft\n");
+        backend.refresh();
+        QTRY_COMPARE(backend.changes().size(), 2);
+        QTRY_VERIFY(!backend.diff().isEmpty());
+
+        const int notes = int(names(backend.changes(), "path").indexOf("notes.txt"));
+        backend.setIncluded(notes, false);
+        QCOMPARE(backend.includedCount(), 1);
+        QSignalSpy committed(&backend, &Backend::committed);
+        backend.commit("Say more", "The readme greets the world.");
+        QTRY_COMPARE(committed.count(), 1);
+        QTRY_COMPARE(backend.changes().size(), 1);
+        QCOMPARE(backend.changes()[0].toMap().value("path").toString(), QString("notes.txt"));
+        // An unticked file stays unticked once the list is read again.
+        QVERIFY(!backend.changes()[0].toMap().value("included").toBool());
+        QCOMPARE(git(repo, {"log", "-1", "--format=%B"}).trimmed(), QByteArray("Say more\n\nThe readme greets the world."));
+        QCOMPARE(git(repo, {"show", "--format=", "--name-only", "HEAD"}).trimmed(), QByteArray("readme.md"));
+
+        // The new commit is first in History, with its file and diff.
+        QTRY_COMPARE(backend.commits().size(), 2);
+        QCOMPARE(backend.commits()[0].toMap().value("summary").toString(), QString("Say more"));
+        QTRY_COMPARE(backend.commitInfo().value("summary").toString(), QString("Say more"));
+        QCOMPARE(names(backend.commitFiles(), "path"), QStringList{"readme.md"});
+        QTRY_VERIFY(names(backend.commitDiff(), "t").contains("world"));
+        backend.selectCommit(1);
+        QTRY_COMPARE(backend.commitInfo().value("summary").toString(), QString("First"));
+    }
+
+    void discardingSendsFilesToTheTrash() {
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        write(repo + "/gone.txt", "tracked\n");
+        git(repo, {"add", "gone.txt"});
+        git(repo, {"commit", "-q", "-m", "Add gone"});
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QStringList trashed;
+        const QString trash = root.filePath("trash");
+        QDir().mkpath(trash);
+        backend.setTrash([&](const QString &path) {
+            trashed << QFileInfo(path).fileName();
+            return QFile::rename(path, trash + "/" + QFileInfo(path).fileName());
+        });
+        QTRY_COMPARE(backend.branch(), QString("main"));
+
+        write(repo + "/readme.md", "changed\n");
+        write(repo + "/added.txt", "staged\n");
+        git(repo, {"add", "added.txt"});
+        write(repo + "/loose.txt", "untracked\n");
+        QFile::remove(repo + "/gone.txt");
+        backend.refresh();
+        QTRY_COMPARE(backend.changes().size(), 4);
+
+        // One file: its edit goes to the Trash, the committed text comes back.
+        backend.discardChange(int(names(backend.changes(), "path").indexOf("readme.md")));
+        QTRY_COMPARE(backend.changes().size(), 3);
+        QCOMPARE(trashed, QStringList{"readme.md"});
+        QCOMPARE(QFile(trash + "/readme.md").exists(), true);
+        QFile readme(repo + "/readme.md");
+        QVERIFY(readme.open(QIODevice::ReadOnly));
+        QCOMPARE(readme.readAll(), git(repo, {"show", "HEAD:readme.md"}));
+
+        // Everything else: a staged new file, an untracked one, a deletion.
+        backend.discardAll();
+        QTRY_VERIFY(backend.changes().isEmpty());
+        QTRY_COMPARE(backend.busy(), QString());
+        trashed.sort();
+        QCOMPARE(trashed, (QStringList{"added.txt", "loose.txt", "readme.md"}));
+        QVERIFY(QFileInfo::exists(repo + "/gone.txt"));
+        QVERIFY(git(repo, {"status", "--porcelain"}).isEmpty());
+
+        // A file the Trash refuses keeps its changes, and the window hears why.
+        backend.setTrash([](const QString &) { return false; });
+        write(repo + "/readme.md", "kept\n");
+        backend.refresh();
+        QTRY_COMPARE(backend.changes().size(), 1);
+        backend.discardAll();
+        QTRY_VERIFY(backend.error().contains("readme.md"));
+        QCOMPARE(backend.changes().size(), 1);
+    }
+
+    void stashesAreMadeShownRestoredAndDeleted() {
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.branch(), QString("main"));
+
+        write(repo + "/readme.md", "one change\n");
+        write(repo + "/new.txt", "fresh\n");
+        backend.refresh();
+        QTRY_COMPARE(backend.changes().size(), 2);
+
+        // One file at a time, untracked or not.
+        backend.stashChange(int(names(backend.changes(), "path").indexOf("new.txt")));
+        QTRY_COMPARE(backend.stashes().size(), 1);
+        QTRY_COMPARE(names(backend.changes(), "path"), QStringList{"readme.md"});
+        QVERIFY(!QFileInfo::exists(repo + "/new.txt"));
+        QCOMPARE(backend.stashes()[0].toMap().value("branch").toString(), QString("main"));
+
+        backend.stashAll();
+        QTRY_COMPARE(backend.stashes().size(), 2);
+        QTRY_VERIFY(backend.changes().isEmpty());
+
+        // The older stash shows its untracked file and that file's diff.
+        backend.selectStash(1);
+        QCOMPARE(backend.selectedStash(), 1);
+        QTRY_COMPARE(names(backend.stashFiles(), "path"), QStringList{"new.txt"});
+        QTRY_VERIFY(names(backend.stashDiff(), "t").contains("fresh"));
+        backend.selectStash(0);
+        QTRY_COMPARE(names(backend.stashFiles(), "path"), QStringList{"readme.md"});
+        QTRY_VERIFY(names(backend.stashDiff(), "t").contains("one change"));
+
+        // Restoring brings it back and removes it; the selection goes too.
+        backend.restoreStash(0);
+        QTRY_COMPARE(backend.stashes().size(), 1);
+        QTRY_COMPARE(names(backend.changes(), "path"), QStringList{"readme.md"});
+        QCOMPARE(backend.selectedStash(), -1);
+        // Picking a changed file leaves a stash on show.
+        backend.selectStash(0);
+        backend.selectChange(0);
+        QCOMPARE(backend.selectedStash(), -1);
+
+        // A stash made on another branch belongs to that branch.
+        git(repo, {"switch", "-q", "-c", "elsewhere"});
+        write(repo + "/elsewhere.txt", "other\n");
+        git(repo, {"stash", "push", "-q", "--include-untracked", "--", "elsewhere.txt"});
+        git(repo, {"switch", "-q", "main"});
+        backend.refresh();
+        QTRY_COMPARE(backend.branch(), QString("main"));
+        QTest::qWait(200);
+        QCOMPARE(backend.stashes().size(), 1);
+        QCOMPARE(git(repo, {"stash", "list"}).count('\n'), 2);
+
+        backend.dropStash(0);
+        QTRY_VERIFY(backend.stashes().isEmpty());
+        QCOMPARE(git(repo, {"stash", "list"}).count('\n'), 1);
+        git(repo, {"stash", "drop", "-q"});
+        QVERIFY(git(repo, {"stash", "list"}).isEmpty());
+        QVERIFY(!QFileInfo::exists(repo + "/new.txt"));
+    }
+
+    void stashListIsParsed() {
+        const QVariantList stashes = Backend::parseStashes(
+            "stash@{0}\x1f" "aaa\x1f" "On feature/x: try: again\x1f" "100\n"
+            "stash@{1}\x1f" "bbb\x1f" "WIP on main: 1234567 Subject line\x1f" "50\n");
+        QCOMPARE(stashes.size(), 2);
+        QCOMPARE(stashes[0].toMap().value("branch").toString(), QString("feature/x"));
+        QCOMPARE(stashes[0].toMap().value("message").toString(), QString("try: again"));
+        QCOMPARE(stashes[1].toMap().value("branch").toString(), QString("main"));
+        QCOMPARE(stashes[1].toMap().value("message").toString(), QString());
+        QCOMPARE(stashes[1].toMap().value("time").toLongLong(), 50);
+    }
+
+    void branchesAreCreatedAndSwitched() {
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.branch(), QString("main"));
+
+        backend.createBranch("feature/login");
+        QTRY_COMPARE(backend.branch(), QString("feature/login"));
+        QTRY_COMPARE(names(backend.branches()), (QStringList{"feature/login", "main"}));
+        backend.switchBranch("main", false);
+        QTRY_COMPARE(backend.branch(), QString("main"));
+
+        // A branch that can't be made says why, in git's words.
+        backend.createBranch("main");
+        QTRY_VERIFY(backend.error().contains("already exists"));
+        backend.clearError();
+        QVERIFY(backend.error().isEmpty());
+    }
+
+    void pushesPullsAndCountsAgainstTheRemote() {
+        QTemporaryDir root;
+        const QString origin = root.filePath("origin.git");
+        git(root.path(), {"init", "-q", "--bare", "-b", "main", origin});
+        const QString seed = makeRepository(root.filePath("seed"));
+        git(seed, {"push", "-q", origin, "main"});
+        git(root.path(), {"clone", "-q", origin, root.filePath("mine/project")});
+        git(root.path(), {"clone", "-q", origin, root.filePath("theirs")});
+        const QString mine = root.filePath("mine/project");
+
+        Backend backend({root.filePath("mine")}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.currentPath(), mine);
+        QTRY_COMPARE(backend.upstream(), QString("origin/main"));
+        QCOMPARE(backend.remote(), QString("origin"));
+
+        write(mine + "/mine.txt", "mine\n");
+        git(mine, {"add", "."});
+        git(mine, {"commit", "-q", "-m", "Mine"});
+        backend.refresh();
+        QTRY_COMPARE(backend.ahead(), 1);
+        QTRY_VERIFY(!backend.commits().isEmpty() && backend.commits()[0].toMap().value("unpushed").toBool());
+        backend.push();
+        QTRY_COMPARE(backend.busy(), QString());
+        QTRY_COMPARE(backend.ahead(), 0);
+        QVERIFY(backend.error().isEmpty());
+
+        const QString theirs = root.filePath("theirs");
+        git(theirs, {"pull", "-q"});
+        write(theirs + "/theirs.txt", "theirs\n");
+        git(theirs, {"add", "."});
+        git(theirs, {"commit", "-q", "-m", "Theirs"});
+        git(theirs, {"push", "-q"});
+
+        backend.fetch();
+        QTRY_COMPARE(backend.behind(), 1);
+        QVERIFY(backend.lastFetched() > 0);
+        backend.pull();
+        QTRY_COMPARE(backend.behind(), 0);
+        QVERIFY(QFileInfo::exists(mine + "/theirs.txt"));
+    }
+
+    void remembersTheLastRepository() {
+        QTemporaryDir root;
+        makeRepository(root.filePath("a"));
+        const QString b = makeRepository(root.filePath("b"));
+        {
+            Backend backend({root.path()}, root.filePath("settings.json"));
+            QTRY_VERIFY(!backend.scanning() && !backend.currentPath().isEmpty());
+            backend.openRepository(b);
+        }
+        Backend again({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(again.currentPath(), b);
+        again.setShowAll(true);
+        QTRY_COMPARE(again.repositories().size(), 2);
+        QTRY_VERIFY(again.repositories()[1].toMap().value("known").toBool());
+    }
+
+    void themeFallsBack() {
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#FFD60A"));
+        QCOMPARE(theme.accentForeground(), QColor("black"));
+        QVERIFY(!theme.light());
+        QCOMPARE(theme.radius(), 0);
+    }
+
+    void themeReadsThePalette() {
+        QTemporaryDir dir;
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml", "mode = \"light\"\n"
+                                                         "theme_type = \"dark\"\n"
+                                                         "accent = \"#112233\"\n"
+                                                         "bg = #fafafa # paper\n"
+                                                         "foreground = '#202020'\n"
+                                                         "color1 = \"#aa0000\"\n"));
+
+        Theme theme(dir.path());
+        QCOMPARE(theme.accent(), QColor("#112233"));
+        QCOMPARE(theme.accentForeground(), QColor("white"));
+        QCOMPARE(theme.background(), QColor("#fafafa"));
+        QCOMPARE(theme.foreground(), QColor("#202020"));
+        QCOMPARE(theme.colors().value("red").value<QColor>(), QColor("#aa0000"));
+        QVERIFY(theme.light());
+    }
+
+    void themeAsksHyprlandAgainOnlyWhenItReloads() {
+        // The fake Hyprland lives outside the theme directory, whose changes
+        // the Theme also follows.
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+
+        // Once on start, and once more when the event socket connects.
+        Theme theme(dir.path(), nullptr, command, events.fullServerName());
+        QTRY_VERIFY(events.hasPendingConnections());
+        QLocalSocket *hyprland = events.nextPendingConnection();
+        QTRY_COMPARE(lines(hypr.filePath("calls")), 2);
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":10}"));
+        QTest::qWait(300);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        // Events arrive in pieces; only a whole configreloaded line counts.
+        hyprland->write("activewindow>>kitty,~\nconfigrel");
+        hyprland->flush();
+        QTest::qWait(100);
+        QCOMPARE(lines(hypr.filePath("calls")), 2);
+        hyprland->write("oaded>>\n");
+        QTRY_COMPARE(theme.radius(), 10);
+        QCOMPARE(lines(hypr.filePath("calls")), 3);
+    }
+
+    void themeReachesHyprlandOnceItListens() {
+        QTemporaryDir dir, hypr;
+        const QString command = fakeHyprctl(hypr.path());
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":4}"));
+        Theme theme(dir.path(), nullptr, command, hypr.filePath("events.sock"));
+        QTRY_COMPARE(theme.radius(), 4);
+
+        QVERIFY(write(hypr.filePath("response.json"), "{\"int\":8}"));
+        QLocalServer events;
+        QVERIFY(events.listen(hypr.filePath("events.sock")));
+        QTRY_VERIFY_WITH_TIMEOUT(events.hasPendingConnections(), 5000);
+        QTRY_COMPARE(theme.radius(), 8);
+    }
+
+    void translatorFallsBackToEnglish() {
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("en"));
+        QVERIFY(translator.translate("Main", "Save").isNull());
+    }
+
+    void translatorFollowsTheLanguageFile() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "pt-BR\n"));
+        QVERIFY(write(dir.path() + "/pt.json", R"({"Save": "Guardar", "Open": "Abrir"})"));
+        QVERIFY(write(dir.path() + "/pt-BR.json", R"({"Save": "Salvar"})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.language(), QString("pt-BR"));
+        QCOMPARE(translator.translate("Main", "Save"), QString("Salvar"));
+        QCOMPARE(translator.translate("Main", "Open"), QString("Abrir"));
+        QVERIFY(translator.translate("Main", "Quit").isNull());
+    }
+
+    void translatorSeesAFirstPick() {
+        // Before the first pick there is no ~/.config/omarchy to watch.
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/da.json", R"({"Save": "Gem"})"));
+        Translator translator(dir.path() + "/omarchy/language", dir.path());
+        QVERIFY(QDir(dir.path()).mkpath("omarchy"));
+        QVERIFY(write(dir.path() + "/omarchy/language", "da\n"));
+        QTRY_COMPARE(translator.translate("Main", "Save"), QString("Gem"));
+    }
+
+    void translatorPicksPluralForms() {
+        QTemporaryDir dir;
+        QVERIFY(write(dir.path() + "/language", "ru\n"));
+        QVERIFY(write(dir.path() + "/en.json", R"({"%n clips": {"one": "%n clip", "other": "%n clips"},
+                                                   "%n files": {"one": "%n file", "other": "%n files"}})"));
+        QVERIFY(write(dir.path() + "/ru.json", R"({"%n clips": {"one": "%n клип", "few": "%n клипа", "many": "%n клипов", "other": "%n клипа"}})"));
+
+        Translator translator(dir.path() + "/language", dir.path());
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 21), QString("%n клип"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 22), QString("%n клипа"));
+        QCOMPARE(translator.translate("Main", "%n clips", nullptr, 25), QString("%n клипов"));
+        // An untranslated counted string falls back to English, with English rules.
+        QCOMPARE(translator.translate("Main", "%n files", nullptr, 21), QString("%n files"));
+    }
+
+    void englishCatalogListsEveryString() {
+        // en.json is what translators work from: every text the sources
+        // translate is in it, as itself or, when counted, as its English
+        // plural forms, and nothing else is.
+        const QString sources = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
+        QStringList problems;
+        const QMap<QString, bool> used = translatables(sources, &problems);
+        const QJsonObject english = readCatalog(sources + "/i18n/en.json");
+        for (auto it = used.begin(); it != used.end(); ++it) {
+            const QJsonValue value = english.value(it.key());
+            if (value.isUndefined())
+                problems << "missing from en.json: " + it.key();
+            else if (it.value() && (value.toObject().keys() != QStringList{"one", "other"}
+                                    || value.toObject().value("other").toString() != it.key()))
+                problems << "counted, so needs its one and other forms: " + it.key();
+            else if (!it.value() && value.toString() != it.key())
+                problems << "should be itself: " + it.key();
+        }
+        for (const QString &key : english.keys())
+            if (!used.contains(key))
+                problems << "in en.json but no source translates it: " + key;
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void catalogsMatchTheEnglishOne() {
+        // A catalog may lack a string (it shows in English meanwhile), but what
+        // it has translates something in en.json, with the same placeholders,
+        // and a counted string has every form its language uses.
+        const QString folder = QFileInfo(QFINDTESTDATA("../src/i18n/en.json")).absolutePath();
+        const QJsonObject english = readCatalog(folder + "/en.json");
+        QStringList problems;
+        for (const QFileInfo &file : QDir(folder).entryInfoList({"*.json"}, QDir::Files)) {
+            const QString code = file.completeBaseName();
+            const QJsonObject catalog = readCatalog(file.filePath());
+            if (catalog.isEmpty())
+                problems << code + ": not a JSON object, or empty";
+            // Some languages reach a form only at a million ("many" in French).
+            QSet<QString> categories{"other", Translator::pluralCategory(code, 1000000)};
+            for (long long n = 0; n <= 1000; ++n)
+                categories << Translator::pluralCategory(code, n);
+            for (auto it = catalog.begin(); it != catalog.end(); ++it) {
+                const QString where = code + ": " + it.key() + ": ";
+                const QJsonValue source = english.value(it.key());
+                if (source.isUndefined()) {
+                    problems << where + "not in en.json";
+                } else if (source.isString()) {
+                    if (!it.value().isString() || it.value().toString().isEmpty())
+                        problems << where + "needs a translation";
+                    else if (placeholders(it.value().toString()) != placeholders(it.key()))
+                        problems << where + "has other placeholders than the English";
+                } else {
+                    const QJsonObject forms = it.value().toObject();
+                    const QStringList wanted = placeholders(source.toObject().value("other").toString());
+                    for (const QString &category : categories)
+                        if (forms.value(category).toString().isEmpty())
+                            problems << where + "needs its " + category + " form";
+                    // A form other than "other" may say its number in words.
+                    for (auto form = forms.begin(); form != forms.end(); ++form) {
+                        const QStringList has = placeholders(form.value().toString());
+                        QStringList needed = wanted;
+                        if (form.key() != "other")
+                            needed.removeIf([&](const QString &p) { return p.endsWith('n') && !has.contains(p); });
+                        if (has != needed)
+                            problems << where + form.key() + " has other placeholders than the English";
+                    }
+                }
+            }
+        }
+        QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
+    }
+
+    void windowLoadsAndAnswersTheKeyboard() {
+        // A temp language, theme and repository, so the test never depends
+        // on the desktop's or the user's.
+        QTemporaryDir dir;
+        Translator translator(dir.path() + "/language");
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        const QString repo = makeRepository(dir.filePath("repos/project"));
+        git(repo, {"remote", "add", "origin", "git@github.com:acme/project.git"});
+        git(repo, {"worktree", "add", "-q", "-b", "side", dir.filePath("repos/project-side")});
+        write(repo + "/readme.md", "hello\nagain\n");
+        Backend backend({dir.filePath("repos")}, dir.filePath("settings.json"));
+        // Never the user's Trash.
+        QDir().mkpath(dir.filePath("trash"));
+        backend.setTrash([&](const QString &path) {
+            return QFile::rename(path, dir.filePath("trash/") + QFileInfo(path).fileName());
+        });
+
+        QQmlApplicationEngine engine;
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, this, [&](const QList<QQmlError> &errors) {
+            for (const auto &error : errors)
+                warnings << error.toString();
+        });
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+
+        QTRY_COMPARE(backend.changes().size(), 1);
+        auto *changes = item(window->contentItem(), "changesList");
+        QVERIFY(changes);
+        QTRY_COMPARE(changes->property("count").toInt(), 1);
+        QTRY_VERIFY(item(window->contentItem(), "diffLines")->property("count").toInt() > 0);
+
+        // Space unticks the file, and the commit button waits for a summary.
+        auto *button = item(window->contentItem(), "commitButton");
+        QVERIFY(!button->property("enabled").toBool());
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(backend.includedCount(), 0);
+        QTest::keyClick(window, Qt::Key_Space);
+        QCOMPARE(backend.includedCount(), 1);
+
+        // Type a summary and commit from the keyboard.
+        auto *summary = item(window->contentItem(), "summary");
+        summary->forceActiveFocus();
+        for (const char c : QByteArray("Greet again"))
+            QTest::keyClick(window, c);
+        QTRY_VERIFY(button->property("enabled").toBool());
+        // The caption reads on the accent: black on the fallback yellow.
+        QCOMPARE(button->property("contentItem").value<QQuickItem *>()->property("color").value<QColor>(),
+                 theme.accentForeground());
+        QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
+        QTRY_COMPARE(backend.changes().size(), 0);
+        QTRY_COMPARE(summary->property("text").toString(), QString());
+        QTRY_VERIFY(item(window->contentItem(), "noChanges")->property("visible").toBool());
+        window->contentItem()->forceActiveFocus();
+
+        // The lines between the panes, and between the toolbar's buttons,
+        // move with the mouse.
+        const auto drag = [&](QQuickItem *pane, qreal by) {
+            const QPointF edge = pane->mapToScene(QPointF(pane->width() + 1, pane->height() / 2));
+            QTest::mouseMove(window, edge.toPoint());
+            QTest::mousePress(window, Qt::LeftButton, {}, edge.toPoint());
+            for (int step = 1; step <= 4; ++step)
+                QTest::mouseMove(window, (edge + QPointF(by * step / 4, 0)).toPoint());
+            QTest::mouseRelease(window, Qt::LeftButton, {}, (edge + QPointF(by, 0)).toPoint());
+        };
+        auto *leftPane = item(window->contentItem(), "leftPane");
+        const qreal leftWidth = leftPane->width();
+        drag(leftPane, 60);
+        QTRY_COMPARE(leftPane->width(), leftWidth + 60);
+        auto *repositoryButton = item(window->contentItem(), "repositoryButton");
+        const qreal buttonWidth = repositoryButton->width();
+        drag(repositoryButton, -40);
+        QTRY_COMPARE(repositoryButton->width(), buttonWidth - 40);
+
+        // Stashed changes wait above the commit box; picking one shows it on
+        // the right, where it is restored.
+        write(repo + "/readme.md", "stash me\n");
+        backend.refresh();
+        QTRY_COMPARE(backend.changes().size(), 1);
+        auto *stashSection = item(window->contentItem(), "stashSection");
+        QVERIFY(!stashSection->isVisible());
+        QTest::keyClick(window, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(stashSection->isVisible());
+        QTRY_COMPARE(backend.changes().size(), 0);
+        auto *stashList = item(window->contentItem(), "stashList");
+        QTRY_COMPARE(stashList->property("count").toInt(), 1);
+        QTest::mouseClick(window, Qt::LeftButton, {}, stashList->mapToScene(QPointF(stashList->width() / 2, 20)).toPoint());
+        auto *stashPane = item(window->contentItem(), "stashPane");
+        QTRY_VERIFY(stashPane->isVisible());
+        auto *restore = item(stashPane, "restoreStash");
+        QTRY_VERIFY(restore->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, restore->mapToScene(QPointF(restore->width() / 2, restore->height() / 2)).toPoint());
+        QTRY_COMPARE(backend.changes().size(), 1);
+        QTRY_VERIFY(!stashSection->isVisible());
+        QTRY_VERIFY(!stashPane->isVisible());
+
+        // Discarding asks first: Escape keeps the change, Discard sends it to the Trash.
+        auto *confirm = window->findChild<QObject *>("confirm");
+        QTest::keyClick(window, Qt::Key_Backspace, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QCOMPARE(backend.changes().size(), 1);
+        QTest::keyClick(window, Qt::Key_Backspace, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        auto *accept = item(confirm->property("footer").value<QQuickItem *>(), "confirmAccept");
+        QVERIFY(accept);
+        QTest::mouseClick(window, Qt::LeftButton, {}, accept->mapToScene(QPointF(accept->width() / 2, accept->height() / 2)).toPoint());
+        QTRY_COMPARE(backend.changes().size(), 0);
+        QVERIFY(QFileInfo::exists(dir.filePath("trash/readme.md")));
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+
+        // History shows it.
+        QTest::keyClick(window, Qt::Key_2, Qt::ControlModifier);
+        auto *history = item(window->contentItem(), "historyList");
+        QTRY_COMPARE(history->property("count").toInt(), 2);
+        QTRY_COMPARE(item(window->contentItem(), "commitSummary")->property("text").toString(), QString("Greet again"));
+
+        // The repository and branch lists open from the keyboard, and close on Escape.
+        auto *repositories = window->findChild<QObject *>("repositories");
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        QTRY_VERIFY(repositories->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!repositories->property("visible").toBool());
+        auto *branches = window->findChild<QObject *>("branches");
+        QTest::keyClick(window, Qt::Key_B, Qt::ControlModifier);
+        QTRY_VERIFY(branches->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!branches->property("visible").toBool());
+
+        // In a worktree, the toolbar still names the repository, and the
+        // worktree beside it.
+        auto *worktreeButton = item(window->contentItem(), "worktreeButton");
+        QTRY_VERIFY(worktreeButton->isVisible());
+        QCOMPARE(worktreeButton->property("value").toString(), QString("Main worktree"));
+        backend.openRepository(dir.filePath("repos/project-side"));
+        QTRY_COMPARE(worktreeButton->property("value").toString(), QString("project-side"));
+        QCOMPARE(repositoryButton->property("value").toString(), QString("project"));
+        QTRY_COMPARE(backend.branch(), QString("side"));
+        QCOMPARE(backend.repositoryPath(), repo);
+        QCOMPARE(names(backend.worktrees()), (QStringList{"project", "project-side"}));
+        auto *worktrees = window->findChild<QObject *>("worktrees");
+        QTest::keyClick(window, Qt::Key_E, Qt::ControlModifier);
+        QTRY_VERIFY(worktrees->property("opened").toBool());
+        // It opens on the current worktree; Up reaches the main one.
+        QTest::keyClick(window, Qt::Key_Up);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(backend.currentPath(), repo);
+        QTRY_VERIFY(!worktrees->property("visible").toBool());
+
+        // The repository list names repositories only; their worktrees are
+        // picked from the toolbar.
+        auto *repositoryList = window->findChild<QObject *>("repositories");
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        QTRY_VERIFY(repositoryList->property("opened").toBool());
+        QStringList listed;
+        for (const QVariant &row : repositoryList->property("rows").toList())
+            if (!row.toMap().value("header").toBool())
+                listed << row.toMap().value("name").toString();
+        QCOMPARE(listed, QStringList{"project"});
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!repositoryList->property("visible").toBool());
+
+        auto *help = window->findChild<QObject *>("help");
+        QTest::keyClick(window, Qt::Key_F1);
+        QTRY_VERIFY(help->property("opened").toBool());
+        // A Material popup animates out: `opened` drops at once, `visible` after.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
+
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        QCoreApplication::removeTranslator(&translator);
+    }
+
+private:
+    QTemporaryDir m_home;
+};
+
+QTEST_MAIN(BranchyardTests)
+#include "branchyard_tests.moc"

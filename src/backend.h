@@ -1,0 +1,283 @@
+#pragma once
+
+#include <QFutureWatcher>
+#include <QHash>
+#include <QObject>
+#include <QPair>
+#include <QSet>
+#include <QTimer>
+#include <QStringList>
+#include <QVariantList>
+#include <QVariantMap>
+#include <functional>
+
+// Everything Branchyard knows about the user's repositories, and every git
+// command it runs. Git itself does the work: Branchyard runs the git the user
+// already has, asynchronously, so their SSH keys, credentials, hooks and
+// worktrees behave exactly as they do in a terminal.
+class Backend : public QObject {
+    Q_OBJECT
+    // The repository list: repositories on GitHub, grouped by their owner,
+    // and any the user added; each one's worktrees follow it. Each is a map
+    // of path, name, group (the GitHub owner, or empty), folder, github,
+    // pinned, worktree, parentPath, branch, ahead, behind, changes and known
+    // (whether its status has arrived).
+    Q_PROPERTY(QVariantList repositories READ repositories NOTIFY repositoriesChanged)
+    // Shows every local repository too, so one can be added to the list.
+    Q_PROPERTY(bool showAll READ showAll WRITE setShowAll NOTIFY repositoriesChanged)
+    Q_PROPERTY(int hiddenCount READ hiddenCount NOTIFY repositoriesChanged)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY scanningChanged)
+    Q_PROPERTY(QStringList roots READ roots CONSTANT)
+
+    // The open repository.
+    Q_PROPERTY(QString currentPath READ currentPath NOTIFY currentChanged)
+    Q_PROPERTY(QString currentName READ currentName NOTIFY currentChanged)
+    // The main repository the open folder belongs to: itself, or for a
+    // linked worktree the repository it was made from, as git reports it.
+    Q_PROPERTY(QString repositoryPath READ repositoryPath NOTIFY worktreesChanged)
+    // That repository and all of its worktrees, main one first, as entries
+    // of the full list (whether or not the repository list shows them).
+    Q_PROPERTY(QVariantList worktrees READ worktrees NOTIFY worktreesChanged)
+    Q_PROPERTY(QString branch READ branch NOTIFY statusChanged)
+    Q_PROPERTY(QString upstream READ upstream NOTIFY statusChanged)
+    Q_PROPERTY(QString remote READ remote NOTIFY statusChanged)
+    Q_PROPERTY(bool detached READ detached NOTIFY statusChanged)
+    Q_PROPERTY(bool unborn READ unborn NOTIFY statusChanged)
+    Q_PROPERTY(int ahead READ ahead NOTIFY statusChanged)
+    Q_PROPERTY(int behind READ behind NOTIFY statusChanged)
+    Q_PROPERTY(qint64 lastFetched READ lastFetched NOTIFY statusChanged)
+    // Local branches first, newest first, then remote branches that have no
+    // local branch of the same name: name, remote, current, worktree.
+    Q_PROPERTY(QVariantList branches READ branches NOTIFY branchesChanged)
+
+    // The Changes tab: each change is path, oldPath, status (M, A, D, R or U)
+    // and included (whether the next commit takes it).
+    Q_PROPERTY(QVariantList changes READ changes NOTIFY changesChanged)
+    Q_PROPERTY(int includedCount READ includedCount NOTIFY changesChanged)
+    Q_PROPERTY(int selectedChange READ selectedChange NOTIFY selectedChangeChanged)
+    Q_PROPERTY(QVariantList diff READ diff NOTIFY diffChanged)
+    Q_PROPERTY(QString diffNote READ diffNote NOTIFY diffChanged)
+
+    // The History tab.
+    Q_PROPERTY(QVariantList commits READ commits NOTIFY commitsChanged)
+    Q_PROPERTY(int selectedCommit READ selectedCommit NOTIFY selectedCommitChanged)
+    Q_PROPERTY(QVariantMap commitInfo READ commitInfo NOTIFY commitInfoChanged)
+    Q_PROPERTY(QVariantList commitFiles READ commitFiles NOTIFY commitInfoChanged)
+    Q_PROPERTY(int selectedCommitFile READ selectedCommitFile NOTIFY commitDiffChanged)
+    Q_PROPERTY(QVariantList commitDiff READ commitDiff NOTIFY commitDiffChanged)
+    Q_PROPERTY(QString commitDiffNote READ commitDiffNote NOTIFY commitDiffChanged)
+
+    // The stashes made on the current branch, newest first: ref, sha,
+    // message (empty for one git named itself), branch and time.
+    Q_PROPERTY(QVariantList stashes READ stashes NOTIFY stashesChanged)
+    // The stash shown on the right instead of a changed file, or -1.
+    Q_PROPERTY(int selectedStash READ selectedStash NOTIFY selectedStashChanged)
+    Q_PROPERTY(QVariantMap stashInfo READ stashInfo NOTIFY stashInfoChanged)
+    Q_PROPERTY(QVariantList stashFiles READ stashFiles NOTIFY stashInfoChanged)
+    Q_PROPERTY(int selectedStashFile READ selectedStashFile NOTIFY stashDiffChanged)
+    Q_PROPERTY(QVariantList stashDiff READ stashDiff NOTIFY stashDiffChanged)
+    Q_PROPERTY(QString stashDiffNote READ stashDiffNote NOTIFY stashDiffChanged)
+
+    // What git is doing right now (fetch, pull, push, commit, switch), and
+    // the last thing that went wrong, in git's own words.
+    Q_PROPERTY(QString busy READ busy NOTIFY busyChanged)
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+
+public:
+    // roots are the folders searched for repositories; settingsPath is where
+    // the last open repository is remembered. Tests pass temp directories.
+    explicit Backend(const QStringList &roots = {}, const QString &settingsPath = {}, QObject *parent = nullptr);
+    ~Backend() override;
+
+    QVariantList repositories() const { return m_repositories; }
+    bool scanning() const { return m_scanning; }
+    bool showAll() const { return m_showAll; }
+    void setShowAll(bool showAll);
+    int hiddenCount() const;
+    QStringList roots() const { return m_roots; }
+    QString currentPath() const { return m_currentPath; }
+    QString currentName() const;
+    QString repositoryPath() const { return m_repositoryPath; }
+    QVariantList worktrees() const;
+    QString branch() const { return m_branch; }
+    QString upstream() const { return m_upstream; }
+    QString remote() const { return m_remote; }
+    bool detached() const { return m_detached; }
+    bool unborn() const { return m_unborn; }
+    int ahead() const { return m_ahead; }
+    int behind() const { return m_behind; }
+    qint64 lastFetched() const { return m_lastFetched; }
+    QVariantList branches() const { return m_branches; }
+    QVariantList changes() const { return m_changes; }
+    int includedCount() const;
+    int selectedChange() const { return m_selectedChange; }
+    QVariantList diff() const { return m_diff; }
+    QString diffNote() const { return m_diffNote; }
+    QVariantList commits() const { return m_commits; }
+    int selectedCommit() const { return m_selectedCommit; }
+    QVariantMap commitInfo() const { return m_commitInfo; }
+    QVariantList commitFiles() const { return m_commitFiles; }
+    int selectedCommitFile() const { return m_selectedCommitFile; }
+    QVariantList commitDiff() const { return m_commitDiff; }
+    QString commitDiffNote() const { return m_commitDiffNote; }
+    QVariantList stashes() const { return m_stashes; }
+    int selectedStash() const { return m_selectedStash; }
+    QVariantMap stashInfo() const { return m_stashInfo; }
+    QVariantList stashFiles() const { return m_stashFiles; }
+    int selectedStashFile() const { return m_selectedStashFile; }
+    QVariantList stashDiff() const { return m_stashDiff; }
+    QString stashDiffNote() const { return m_stashDiffNote; }
+    QString busy() const { return m_busy; }
+    QString error() const { return m_error; }
+
+    Q_INVOKABLE void rescan();
+    // Keeps a repository that isn't on GitHub in the list, or stops keeping it.
+    Q_INVOKABLE void setPinned(const QString &path, bool pinned);
+    Q_INVOKABLE void openRepository(const QString &path);
+    Q_INVOKABLE void refresh();
+    Q_INVOKABLE void selectChange(int index);
+    Q_INVOKABLE void setIncluded(int index, bool included);
+    Q_INVOKABLE void setAllIncluded(bool included);
+    Q_INVOKABLE void commit(const QString &summary, const QString &description);
+    Q_INVOKABLE void selectCommit(int index);
+    Q_INVOKABLE void selectCommitFile(int index);
+    Q_INVOKABLE void switchBranch(const QString &name, bool remote);
+    Q_INVOKABLE void createBranch(const QString &name);
+    Q_INVOKABLE void fetch();
+    Q_INVOKABLE void pull();
+    Q_INVOKABLE void push();
+    Q_INVOKABLE void clearError();
+
+    // Stashing puts changes aside, untracked files included; restoring
+    // brings a stash back and removes it.
+    Q_INVOKABLE void stashAll();
+    Q_INVOKABLE void stashChange(int index);
+    Q_INVOKABLE void selectStash(int index);
+    Q_INVOKABLE void selectStashFile(int index);
+    Q_INVOKABLE void restoreStash(int index);
+    Q_INVOKABLE void dropStash(int index);
+    // Discarding moves each file's current content to the Trash before git
+    // puts back the committed version, so nothing is lost for good.
+    Q_INVOKABLE void discardChange(int index);
+    Q_INVOKABLE void discardAll();
+    Q_INVOKABLE void copyText(const QString &text) const;
+
+    // How discarded files reach the Trash; tests use a folder of their own.
+    using Trash = std::function<bool(const QString &path)>;
+    void setTrash(Trash trash) { m_trash = std::move(trash); }
+
+    // Parsers, public so the tests can feed them git's output directly.
+    struct Status {
+        QString branch, upstream;
+        bool detached = false, unborn = false;
+        int ahead = 0, behind = 0;
+        QVariantList changes;
+    };
+    static Status parseStatus(const QByteArray &porcelainV2);
+    static QVariantList parseDiff(const QByteArray &output, QString *note);
+    static QVariantList scanRoots(const QStringList &roots);
+    // The GitHub owner of a repository's remote, preferring origin, from
+    // `git config --get-regexp remote` output; empty when none is on GitHub.
+    static QString githubOwner(const QByteArray &remoteConfig);
+    // `git diff --name-status -z` output as path, oldPath and status maps.
+    static QVariantList parseNameStatus(const QByteArray &output);
+    // `git stash list --format=%gd%x1f%H%x1f%gs%x1f%ct` output.
+    static QVariantList parseStashes(const QByteArray &output);
+
+signals:
+    void repositoriesChanged();
+    void scanningChanged();
+    void currentChanged();
+    void worktreesChanged();
+    void statusChanged();
+    void branchesChanged();
+    void changesChanged();
+    void selectedChangeChanged();
+    void diffChanged();
+    void commitsChanged();
+    void selectedCommitChanged();
+    void commitInfoChanged();
+    void commitDiffChanged();
+    void busyChanged();
+    void errorChanged();
+    // A commit went in, so the window can clear the message it was written in.
+    void committed();
+    void stashesChanged();
+    void selectedStashChanged();
+    void stashInfoChanged();
+    void stashDiffChanged();
+
+private:
+    using Done = std::function<void(int exitCode, const QByteArray &out, const QByteArray &err)>;
+    void git(const QString &repo, const QStringList &args, Done done, const QByteArray &input = {});
+    // Runs a command that changes the repository, one at a time, reports its
+    // failure in the window, and refreshes everything afterwards.
+    void action(const QString &name, const QStringList &args, std::function<void()> after = {},
+                const QByteArray &input = {});
+    void fail(const QString &message);
+    void setBusy(const QString &busy);
+    void loadStatus();
+    void loadBranches();
+    void loadHistory();
+    void loadDiff();
+    void loadCommit();
+    void loadCommitDiff();
+    void refreshRepositoryStatuses();
+    void updateRepositoryEntry(const QString &path, const Status &status);
+    void saveSettings() const;
+    void loadStashes();
+    void loadStash();
+    void loadStashDiff();
+    void discard(const QVariantList &changes);
+    void publishRepositories();
+
+    QStringList m_roots;
+    QString m_settingsPath;
+    QString m_requestedPath;
+    QVariantList m_allRepositories;
+    QVariantList m_repositories;
+    QStringList m_pinned;
+    bool m_showAll = false;
+    bool m_scanning = false;
+    QFutureWatcher<QVariantList> m_scan;
+    QFutureWatcher<QPair<QString, Status>> m_statuses;
+    QTimer m_publishRepositories;
+
+    QString m_currentPath;
+    QString m_repositoryPath;
+    QString m_branch, m_upstream, m_remote;
+    bool m_detached = false, m_unborn = false;
+    int m_ahead = 0, m_behind = 0;
+    qint64 m_lastFetched = 0;
+    QVariantList m_branches;
+    QVariantList m_changes;
+    QHash<QString, bool> m_excluded;
+    int m_selectedChange = -1;
+    QString m_selectedChangePath;
+    QVariantList m_diff;
+    QString m_diffNote;
+    QVariantList m_commits;
+    int m_selectedCommit = -1;
+    QString m_selectedCommitSha;
+    QVariantMap m_commitInfo;
+    QVariantList m_commitFiles;
+    int m_selectedCommitFile = -1;
+    QVariantList m_commitDiff;
+    QString m_commitDiffNote;
+    QVariantList m_stashes;
+    int m_selectedStash = -1;
+    QString m_selectedStashSha;
+    QVariantMap m_stashInfo;
+    QVariantList m_stashFiles;
+    int m_selectedStashFile = -1;
+    QVariantList m_stashDiff;
+    QString m_stashDiffNote;
+    Trash m_trash;
+    QString m_busy;
+    QString m_error;
+    // Each load bumps its counter, and an answer for an older one is dropped,
+    // so a slow reply never overwrites a newer one.
+    int m_statusGeneration = 0, m_diffGeneration = 0, m_historyGeneration = 0, m_commitGeneration = 0,
+        m_commitDiffGeneration = 0, m_branchesGeneration = 0, m_stashesGeneration = 0, m_stashGeneration = 0,
+        m_stashDiffGeneration = 0;
+};

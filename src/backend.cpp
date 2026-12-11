@@ -1,0 +1,1262 @@
+#include "backend.h"
+
+#include <QDateTime>
+#include <QDir>
+#include <QEventLoopLocker>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QtConcurrent>
+#include <algorithm>
+#include <memory>
+
+namespace {
+
+// A diff longer than this is cut short: the window lists every line it gets,
+// and nobody reviews a hundred thousand lines in a GUI.
+constexpr int maxDiffLines = 4000;
+constexpr int maxLineLength = 1000;
+// A repository with more changes than this (an unignored build folder, say)
+// lists the first ones; git itself still sees them all.
+constexpr int maxChanges = 5000;
+constexpr int historyLength = 500;
+
+// Every command gets these first, so paths come back as they are rather
+// than quoted and escaped, and nothing is colored.
+const QStringList gitPrefix{"-c", "core.quotepath=false", "-c", "color.ui=never"};
+
+// Git must never stop to ask a question nobody can answer: there is no
+// terminal behind the window. A command that needs a password fails, and the
+// window says why, instead of hanging.
+QProcessEnvironment gitEnvironment() {
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert("GIT_TERMINAL_PROMPT", "0");
+    env.insert("GIT_OPTIONAL_LOCKS", "0");
+    if (!env.contains("GIT_SSH_COMMAND"))
+        env.insert("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    return env;
+}
+
+// For the scanning thread, which has no event loop to wait in.
+int runSync(const QString &repo, const QStringList &args, QByteArray *out) {
+    QProcess process;
+    process.setWorkingDirectory(repo);
+    process.setProcessEnvironment(gitEnvironment());
+    process.start("git", gitPrefix + args);
+    process.closeWriteChannel();
+    if (!process.waitForFinished(60000)) {
+        process.kill();
+        process.waitForFinished();
+        return -1;
+    }
+    *out = process.readAllStandardOutput();
+    return process.exitStatus() == QProcess::NormalExit ? process.exitCode() : -1;
+}
+
+// One letter for how a file changed: Modified, Added, Deleted, Renamed, or
+// U for a merge conflict still to resolve.
+QString statusLetter(QChar index, QChar worktree) {
+    if (index == 'R' || worktree == 'R')
+        return "R";
+    if (index == 'A' || index == 'C')
+        return "A";
+    if (index == 'D' || worktree == 'D')
+        return "D";
+    return "M";
+}
+
+QString clip(const QString &line) {
+    return line.size() > maxLineLength ? line.left(maxLineLength) + QStringLiteral("…") : line;
+}
+
+// When a worktree was last used: the newest of its HEAD, index and HEAD
+// log, which git touches on every checkout, commit, stage and pull.
+qint64 lastUsed(const QString &worktree) {
+    QString gitDir = worktree + "/.git";
+    QFile link(gitDir);
+    if (QFileInfo(gitDir).isFile() && link.open(QIODevice::ReadOnly)) {
+        const QByteArray line = link.readLine().trimmed();
+        if (line.startsWith("gitdir: "))
+            gitDir = QDir(worktree).absoluteFilePath(QString::fromUtf8(line.mid(8)));
+    }
+    qint64 newest = 0;
+    for (const char *name : {"HEAD", "index", "logs/HEAD"}) {
+        const QFileInfo file(gitDir + "/" + name);
+        if (file.exists())
+            newest = std::max(newest, file.lastModified().toSecsSinceEpoch());
+    }
+    return newest;
+}
+
+} // namespace
+
+Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject *parent)
+    : QObject(parent), m_roots(roots), m_settingsPath(settingsPath),
+      m_trash([](const QString &path) { return QFile::moveToTrash(path); }) {
+    if (m_roots.isEmpty()) {
+        const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
+        m_roots << (QFileInfo(documents).isDir() ? documents : QDir::homePath());
+    }
+    if (m_settingsPath.isEmpty())
+        m_settingsPath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                         + "/branchyard/settings.json";
+
+    QFile settings(m_settingsPath);
+    if (settings.open(QIODevice::ReadOnly)) {
+        const QJsonObject saved = QJsonDocument::fromJson(settings.readAll()).object();
+        m_requestedPath = saved.value("last").toString();
+        for (const QJsonValue &path : saved.value("pinned").toArray())
+            m_pinned << path.toString();
+    }
+
+    // Many repositories report their status at nearly the same moment; the
+    // list is published once they settle rather than once per repository.
+    m_publishRepositories.setSingleShot(true);
+    m_publishRepositories.setInterval(120);
+    connect(&m_publishRepositories, &QTimer::timeout, this, &Backend::publishRepositories);
+
+    connect(&m_scan, &QFutureWatcher<QVariantList>::finished, this, [this] {
+        m_allRepositories = m_scan.result();
+        m_scanning = false;
+        publishRepositories();
+        emit scanningChanged();
+        if (m_currentPath.isEmpty()) {
+            // The last one opened, else the first in the list, else the
+            // first found at all.
+            QString pick;
+            for (const QVariant &entry : std::as_const(m_allRepositories))
+                if (entry.toMap().value("path").toString() == m_requestedPath)
+                    pick = m_requestedPath;
+            if (pick.isEmpty() && !m_repositories.isEmpty())
+                pick = m_repositories.constFirst().toMap().value("path").toString();
+            if (pick.isEmpty() && !m_allRepositories.isEmpty())
+                pick = m_allRepositories.constFirst().toMap().value("path").toString();
+            if (!pick.isEmpty())
+                openRepository(pick);
+        }
+        refreshRepositoryStatuses();
+    });
+    connect(&m_statuses, &QFutureWatcher<QPair<QString, Status>>::resultReadyAt, this, [this](int index) {
+        const auto result = m_statuses.resultAt(index);
+        updateRepositoryEntry(result.first, result.second);
+    });
+
+    rescan();
+}
+
+Backend::~Backend() {
+    // The app quits only once every git command is done (each holds the event
+    // loop open), so this only waits when a test drops a Backend mid-command.
+    m_scan.waitForFinished();
+    m_statuses.cancel();
+    m_statuses.waitForFinished();
+    for (QProcess *process : findChildren<QProcess *>()) {
+        process->disconnect(this);
+        process->waitForFinished(30000);
+    }
+}
+
+QString Backend::currentName() const {
+    return m_currentPath.isEmpty() ? QString() : QFileInfo(m_currentPath).fileName();
+}
+
+QVariantList Backend::worktrees() const {
+    QVariantList result;
+    if (m_repositoryPath.isEmpty())
+        return result;
+    for (const QVariant &entry : std::as_const(m_allRepositories)) {
+        const QVariantMap map = entry.toMap();
+        if (map.value("path").toString() == m_repositoryPath || map.value("parentPath").toString() == m_repositoryPath)
+            result << map;
+    }
+    return result;
+}
+
+int Backend::includedCount() const {
+    return int(std::count_if(m_changes.cbegin(), m_changes.cend(),
+                             [](const QVariant &change) { return change.toMap().value("included").toBool(); }));
+}
+
+// Repositories -----------------------------------------------------------
+
+QVariantList Backend::scanRoots(const QStringList &roots) {
+    struct Found {
+        QString path, group;
+    };
+    QList<Found> found;
+    for (const QString &root : roots) {
+        const QString rootPath = QDir(root).absolutePath();
+        const QDir above = QFileInfo(rootPath).dir();
+        // Deep enough for ~/Documents/work/clients/<repo>, and it stops
+        // at a repository: what is inside one belongs to it.
+        std::function<void(const QString &, int)> walk = [&](const QString &dir, int depth) {
+            if (QFileInfo(dir + "/.git").isDir()) {
+                found.append({dir, above.relativeFilePath(QFileInfo(dir).path())});
+                return;
+            }
+            if (depth >= 6)
+                return;
+            const auto entries = QDir(dir).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks);
+            for (const QFileInfo &entry : entries) {
+                const QString name = entry.fileName();
+                if (name.startsWith('.') || name == "node_modules")
+                    continue;
+                walk(entry.absoluteFilePath(), depth + 1);
+            }
+        };
+        walk(rootPath, 0);
+    }
+    // Each repository's GitHub owner names its group; those on GitHub come
+    // first, owner by owner, and the rest after them.
+    QHash<QString, QString> owners;
+    for (const Found &repo : std::as_const(found)) {
+        QByteArray config;
+        runSync(repo.path, {"config", "--get-regexp", "^remote\\..*\\.url$"}, &config);
+        owners.insert(repo.path, githubOwner(config));
+    }
+    std::sort(found.begin(), found.end(), [&owners](const Found &a, const Found &b) {
+        const QString ownerA = owners.value(a.path), ownerB = owners.value(b.path);
+        if (ownerA.isEmpty() != ownerB.isEmpty())
+            return !ownerA.isEmpty();
+        if (const int owner = ownerA.compare(ownerB, Qt::CaseInsensitive); owner != 0)
+            return owner < 0;
+        return QFileInfo(a.path).fileName().compare(QFileInfo(b.path).fileName(), Qt::CaseInsensitive) < 0;
+    });
+
+    QVariantList repositories;
+    auto entry = [](const QString &path, const QString &owner, const QString &folder, bool worktree,
+                    const QString &parent) {
+        return QVariantMap{{"path", path},         {"name", QFileInfo(path).fileName()},
+                           {"group", owner},       {"github", !owner.isEmpty()},
+                           {"folder", folder},     {"pinned", false},
+                           {"worktree", worktree}, {"parentPath", parent},
+                           {"branch", QString()},  {"ahead", 0},
+                           {"behind", 0},          {"changes", 0},
+                           {"known", false}};
+    };
+    for (const Found &repo : std::as_const(found)) {
+        const QString owner = owners.value(repo.path);
+        repositories << entry(repo.path, owner, repo.group, false, QString());
+        // Its worktrees, wherever they are on disk, follow it in the list.
+        QByteArray out;
+        if (runSync(repo.path, {"worktree", "list", "--porcelain"}, &out) != 0)
+            continue;
+        // The most recently used first, so the list can show only those.
+        QList<QPair<qint64, QString>> worktrees;
+        bool first = true;
+        for (const QByteArray &line : out.split('\n')) {
+            if (!line.startsWith("worktree "))
+                continue;
+            const QString path = QDir::cleanPath(QString::fromUtf8(line.mid(9)));
+            if (first) {
+                first = false;
+                continue;
+            }
+            if (QFileInfo(path).isDir())
+                worktrees.append({lastUsed(path), path});
+        }
+        std::stable_sort(worktrees.begin(), worktrees.end(),
+                         [](const auto &a, const auto &b) { return a.first > b.first; });
+        for (const auto &[used, path] : std::as_const(worktrees)) {
+            QVariantMap worktree = entry(path, owner, repo.group, true, repo.path);
+            worktree["used"] = used;
+            repositories << worktree;
+        }
+    }
+    return repositories;
+}
+
+QString Backend::githubOwner(const QByteArray &remoteConfig) {
+    // git@github.com:owner/repo.git, https://github.com/owner/repo,
+    // ssh://git@github.com/owner/repo, with or without credentials.
+    static const QRegularExpression github("github\\.com[:/]+([^/\\s]+)/", QRegularExpression::CaseInsensitiveOption);
+    QString first;
+    for (const QString &line : QString::fromUtf8(remoteConfig).split('\n', Qt::SkipEmptyParts)) {
+        const auto match = github.match(line.section(' ', 1));
+        if (!match.hasMatch())
+            continue;
+        if (line.startsWith("remote.origin.url "))
+            return match.captured(1);
+        if (first.isEmpty())
+            first = match.captured(1);
+    }
+    return first;
+}
+
+void Backend::publishRepositories() {
+    QVariantList visible;
+    for (const QVariant &entry : std::as_const(m_allRepositories)) {
+        QVariantMap map = entry.toMap();
+        const QString owner = map.value("worktree").toBool() ? map.value("parentPath").toString()
+                                                              : map.value("path").toString();
+        map["pinned"] = m_pinned.contains(owner);
+        if (m_showAll || map.value("github").toBool() || map.value("pinned").toBool())
+            visible << map;
+    }
+    // Added repositories that aren't on GitHub come after the GitHub ones,
+    // and the rest after those.
+    std::stable_sort(visible.begin(), visible.end(), [](const QVariant &a, const QVariant &b) {
+        auto rank = [](const QVariantMap &map) {
+            return map.value("github").toBool() ? 0 : map.value("pinned").toBool() ? 1 : 2;
+        };
+        return rank(a.toMap()) < rank(b.toMap());
+    });
+    m_repositories = visible;
+    emit repositoriesChanged();
+    emit worktreesChanged();
+}
+
+int Backend::hiddenCount() const {
+    int hidden = 0;
+    for (const QVariant &entry : std::as_const(m_allRepositories)) {
+        const QVariantMap map = entry.toMap();
+        if (!map.value("worktree").toBool() && !map.value("github").toBool()
+            && !m_pinned.contains(map.value("path").toString()))
+            ++hidden;
+    }
+    return hidden;
+}
+
+void Backend::setShowAll(bool showAll) {
+    if (m_showAll == showAll)
+        return;
+    m_showAll = showAll;
+    publishRepositories();
+}
+
+void Backend::setPinned(const QString &path, bool pinned) {
+    if (pinned == m_pinned.contains(path))
+        return;
+    if (pinned)
+        m_pinned << path;
+    else
+        m_pinned.removeAll(path);
+    saveSettings();
+    publishRepositories();
+}
+
+void Backend::rescan() {
+    if (m_scanning)
+        return;
+    m_scanning = true;
+    emit scanningChanged();
+    m_scan.setFuture(QtConcurrent::run(&Backend::scanRoots, m_roots));
+}
+
+void Backend::refreshRepositoryStatuses() {
+    QStringList paths;
+    for (const QVariant &entry : std::as_const(m_allRepositories))
+        paths << entry.toMap().value("path").toString();
+    m_statuses.setFuture(QtConcurrent::mapped(paths, [](const QString &path) {
+        QByteArray out;
+        Status status;
+        if (runSync(path, {"status", "--porcelain=v2", "--branch", "-z"}, &out) == 0)
+            status = parseStatus(out);
+        return qMakePair(path, status);
+    }));
+}
+
+void Backend::updateRepositoryEntry(const QString &path, const Status &status) {
+    for (QVariant &entry : m_allRepositories) {
+        QVariantMap map = entry.toMap();
+        if (map.value("path").toString() != path)
+            continue;
+        map["branch"] = status.detached ? QString() : status.branch;
+        map["ahead"] = status.ahead;
+        map["behind"] = status.behind;
+        map["changes"] = int(status.changes.size());
+        map["known"] = true;
+        entry = map;
+        m_publishRepositories.start();
+        return;
+    }
+}
+
+void Backend::openRepository(const QString &path) {
+    const QString clean = QDir::cleanPath(path);
+    if (clean == m_currentPath) {
+        refresh();
+        return;
+    }
+    m_currentPath = clean;
+    ++m_statusGeneration;
+    m_branch.clear();
+    m_upstream.clear();
+    m_remote.clear();
+    m_detached = m_unborn = false;
+    m_ahead = m_behind = 0;
+    m_lastFetched = 0;
+    m_branches.clear();
+    m_changes.clear();
+    m_excluded.clear();
+    m_selectedChange = -1;
+    m_selectedChangePath.clear();
+    m_diff.clear();
+    m_diffNote.clear();
+    m_commits.clear();
+    m_selectedCommit = -1;
+    m_selectedCommitSha.clear();
+    m_commitInfo.clear();
+    m_commitFiles.clear();
+    m_selectedCommitFile = -1;
+    m_commitDiff.clear();
+    m_commitDiffNote.clear();
+    m_stashes.clear();
+    m_selectedStash = -1;
+    m_selectedStashSha.clear();
+    m_stashInfo.clear();
+    m_stashFiles.clear();
+    m_selectedStashFile = -1;
+    m_stashDiff.clear();
+    m_stashDiffNote.clear();
+    m_error.clear();
+    emit stashesChanged();
+    emit selectedStashChanged();
+    emit stashInfoChanged();
+    emit stashDiffChanged();
+    emit currentChanged();
+    emit statusChanged();
+    emit branchesChanged();
+    emit changesChanged();
+    emit selectedChangeChanged();
+    emit diffChanged();
+    emit commitsChanged();
+    emit selectedCommitChanged();
+    emit commitInfoChanged();
+    emit commitDiffChanged();
+    emit errorChanged();
+    saveSettings();
+    refresh();
+}
+
+void Backend::saveSettings() const {
+    QDir().mkpath(QFileInfo(m_settingsPath).path());
+    QSaveFile file(m_settingsPath);
+    file.setDirectWriteFallback(false);
+    if (file.open(QIODevice::WriteOnly)) {
+        file.write(QJsonDocument(QJsonObject{{"last", m_currentPath}, {"pinned", QJsonArray::fromStringList(m_pinned)}})
+                       .toJson());
+        file.commit();
+    }
+}
+
+// Status and changes -----------------------------------------------------
+
+Backend::Status Backend::parseStatus(const QByteArray &porcelainV2) {
+    Status status;
+    const QList<QByteArray> records = porcelainV2.split('\0');
+    for (int i = 0; i < records.size(); ++i) {
+        const QString record = QString::fromUtf8(records[i]);
+        if (record.isEmpty())
+            continue;
+        if (record.startsWith("# branch.oid ")) {
+            status.unborn = record.endsWith("(initial)");
+        } else if (record.startsWith("# branch.head ")) {
+            const QString head = record.mid(14);
+            status.detached = head == "(detached)";
+            status.branch = status.detached ? QString() : head;
+        } else if (record.startsWith("# branch.upstream ")) {
+            status.upstream = record.mid(18);
+        } else if (record.startsWith("# branch.ab ")) {
+            const QStringList ab = record.mid(12).split(' ');
+            if (ab.size() == 2) {
+                status.ahead = ab[0].mid(1).toInt();
+                status.behind = ab[1].mid(1).toInt();
+            }
+        } else if (status.changes.size() < maxChanges) {
+            QVariantMap change;
+            const QChar kind = record[0];
+            if (kind == '1' && record.size() > 3) {
+                change = {{"path", record.section(' ', 8)}, {"status", statusLetter(record[2], record[3])}};
+            } else if (kind == '2' && record.size() > 3) {
+                change = {{"path", record.section(' ', 9)},
+                          {"oldPath", i + 1 < records.size() ? QString::fromUtf8(records[++i]) : QString()},
+                          {"status", "R"}};
+            } else if (kind == 'u') {
+                change = {{"path", record.section(' ', 10)}, {"status", "U"}};
+            } else if (kind == '?') {
+                change = {{"path", record.mid(2)}, {"status", "A"}, {"untracked", true}};
+            }
+            if (!change.isEmpty()) {
+                if (!change.contains("oldPath"))
+                    change["oldPath"] = QString();
+                change["untracked"] = change.value("untracked").toBool();
+                status.changes << change;
+            }
+        } else if (record[0] == '2') {
+            ++i;
+        }
+    }
+    return status;
+}
+
+void Backend::refresh() {
+    if (!m_currentPath.isEmpty())
+        loadStatus();
+}
+
+void Backend::loadStatus() {
+    const int generation = ++m_statusGeneration;
+    const QString repo = m_currentPath;
+    auto pending = std::make_shared<int>(3);
+    auto status = std::make_shared<Status>();
+    auto statusError = std::make_shared<QString>();
+    auto remotes = std::make_shared<QStringList>();
+    auto gitDirs = std::make_shared<QStringList>();
+
+    auto finish = [this, generation, repo, pending, status, statusError, remotes, gitDirs] {
+        if (--*pending > 0 || generation != m_statusGeneration || repo != m_currentPath)
+            return;
+        if (!statusError->isEmpty()) {
+            fail(*statusError);
+            return;
+        }
+        m_branch = status->branch;
+        m_upstream = status->upstream;
+        m_detached = status->detached;
+        m_unborn = status->unborn;
+        m_ahead = status->ahead;
+        m_behind = status->behind;
+        m_remote = !m_upstream.isEmpty() ? m_upstream.section('/', 0, 0)
+                   : remotes->contains("origin") ? QString("origin")
+                   : remotes->isEmpty()          ? QString()
+                                                 : remotes->constFirst();
+        // FETCH_HEAD is rewritten by every fetch, so its age is when the
+        // repository last heard from its remote.
+        // The common git directory is the main repository's .git, which
+        // names the repository even from inside one of its worktrees.
+        QString repositoryPath = repo;
+        if (gitDirs->size() >= 2) {
+            const QFileInfo common(QDir::cleanPath(QDir(repo).absoluteFilePath(gitDirs->at(1))));
+            if (common.fileName() == ".git")
+                repositoryPath = common.path();
+        }
+        if (repositoryPath != m_repositoryPath) {
+            m_repositoryPath = repositoryPath;
+            emit worktreesChanged();
+        }
+        m_lastFetched = 0;
+        for (const QString &dir : std::as_const(*gitDirs)) {
+            const QFileInfo fetchHead(QDir(repo).absoluteFilePath(dir) + "/FETCH_HEAD");
+            if (fetchHead.exists())
+                m_lastFetched = std::max(m_lastFetched, fetchHead.lastModified().toMSecsSinceEpoch());
+        }
+        emit statusChanged();
+
+        QVariantList changes;
+        for (QVariant change : std::as_const(status->changes)) {
+            QVariantMap map = change.toMap();
+            map["included"] = !m_excluded.contains(map.value("path").toString());
+            changes << map;
+        }
+        // The selection follows its file, and is never past the list's end
+        // when the list is announced.
+        int selected = -1;
+        for (int i = 0; i < changes.size(); ++i)
+            if (changes[i].toMap().value("path").toString() == m_selectedChangePath)
+                selected = i;
+        if (selected < 0 && !changes.isEmpty())
+            selected = 0;
+        m_selectedChange = selected;
+        m_selectedChangePath = selected >= 0 ? changes[selected].toMap().value("path").toString() : QString();
+        m_changes = changes;
+        emit changesChanged();
+        emit selectedChangeChanged();
+        loadDiff();
+
+        updateRepositoryEntry(repo, *status);
+        loadBranches();
+        loadHistory();
+        loadStashes();
+    };
+
+    git(repo, {"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"},
+        [status, statusError, finish](int code, const QByteArray &out, const QByteArray &err) {
+            if (code == 0)
+                *status = parseStatus(out);
+            else
+                *statusError = QString::fromUtf8(err).trimmed();
+            finish();
+        });
+    git(repo, {"remote"}, [remotes, finish](int, const QByteArray &out, const QByteArray &) {
+        *remotes = QString::fromUtf8(out).split('\n', Qt::SkipEmptyParts);
+        finish();
+    });
+    git(repo, {"rev-parse", "--absolute-git-dir", "--git-common-dir"},
+        [gitDirs, finish](int, const QByteArray &out, const QByteArray &) {
+            *gitDirs = QString::fromUtf8(out).split('\n', Qt::SkipEmptyParts);
+            finish();
+        });
+}
+
+void Backend::selectChange(int index) {
+    if (index < 0 || index >= m_changes.size())
+        return;
+    if (m_selectedStash >= 0) {
+        m_selectedStash = -1;
+        m_selectedStashSha.clear();
+        emit selectedStashChanged();
+    }
+    if (index == m_selectedChange)
+        return;
+    m_selectedChange = index;
+    m_selectedChangePath = m_changes[index].toMap().value("path").toString();
+    emit selectedChangeChanged();
+    loadDiff();
+}
+
+void Backend::setIncluded(int index, bool included) {
+    if (index < 0 || index >= m_changes.size())
+        return;
+    QVariantMap change = m_changes[index].toMap();
+    if (change.value("included").toBool() == included)
+        return;
+    change["included"] = included;
+    m_changes[index] = change;
+    if (included)
+        m_excluded.remove(change.value("path").toString());
+    else
+        m_excluded.insert(change.value("path").toString(), true);
+    emit changesChanged();
+}
+
+void Backend::setAllIncluded(bool included) {
+    for (int i = 0; i < m_changes.size(); ++i) {
+        QVariantMap change = m_changes[i].toMap();
+        change["included"] = included;
+        m_changes[i] = change;
+        if (included)
+            m_excluded.remove(change.value("path").toString());
+        else
+            m_excluded.insert(change.value("path").toString(), true);
+    }
+    emit changesChanged();
+}
+
+// Diffs ------------------------------------------------------------------
+
+QVariantList Backend::parseDiff(const QByteArray &output, QString *note) {
+    QVariantList lines;
+    note->clear();
+    bool inHunk = false;
+    int oldLine = 0, newLine = 0;
+    for (const QByteArray &raw : output.split('\n')) {
+        const QString line = QString::fromUtf8(raw);
+        if (line.startsWith("Binary files ") || line == "GIT binary patch") {
+            *note = "binary";
+            return {};
+        }
+        if (line.startsWith("diff --git ")) {
+            inHunk = false;
+            continue;
+        }
+        if (line.startsWith("@@")) {
+            // @@ -12,7 +12,9 @@ context
+            static const QRegularExpression header("^@@+ -(\\d+)(?:,\\d+)? \\+(\\d+)(?:,\\d+)? @@+(.*)$");
+            const auto match = header.match(line);
+            oldLine = match.captured(1).toInt();
+            newLine = match.captured(2).toInt();
+            inHunk = true;
+            lines << QVariantMap{{"k", "h"}, {"o", 0}, {"n", 0}, {"t", clip(line)}};
+        } else if (!inHunk) {
+            continue;
+        } else if (line.startsWith('+')) {
+            lines << QVariantMap{{"k", "+"}, {"o", 0}, {"n", newLine++}, {"t", clip(line.mid(1))}};
+        } else if (line.startsWith('-')) {
+            lines << QVariantMap{{"k", "-"}, {"o", oldLine++}, {"n", 0}, {"t", clip(line.mid(1))}};
+        } else if (line.startsWith(' ')) {
+            lines << QVariantMap{{"k", " "}, {"o", oldLine++}, {"n", newLine++}, {"t", clip(line.mid(1))}};
+        } else if (line.startsWith('\\')) {
+            lines << QVariantMap{{"k", "\\"}, {"o", 0}, {"n", 0}, {"t", line.mid(2)}};
+        }
+        if (lines.size() >= maxDiffLines) {
+            *note = "large";
+            return lines;
+        }
+    }
+    if (lines.isEmpty())
+        *note = "empty";
+    return lines;
+}
+
+void Backend::loadDiff() {
+    const int generation = ++m_diffGeneration;
+    if (m_selectedChange < 0) {
+        m_diff.clear();
+        m_diffNote.clear();
+        emit diffChanged();
+        return;
+    }
+    const QVariantMap change = m_changes[m_selectedChange].toMap();
+    const QString path = change.value("path").toString();
+    QStringList args;
+    if (change.value("untracked").toBool())
+        args = {"diff", "--no-index", "--no-ext-diff", "--", "/dev/null", path};
+    else if (m_unborn)
+        args = {"diff", "--cached", "--no-ext-diff", "--", path};
+    else {
+        args = {"diff", "HEAD", "--no-ext-diff", "-M", "--", path};
+        if (!change.value("oldPath").toString().isEmpty())
+            args << change.value("oldPath").toString();
+    }
+    const QString repo = m_currentPath;
+    git(repo, args, [this, generation, repo](int, const QByteArray &out, const QByteArray &) {
+        if (generation != m_diffGeneration || repo != m_currentPath)
+            return;
+        m_diff = parseDiff(out, &m_diffNote);
+        emit diffChanged();
+    });
+}
+
+// Branches ---------------------------------------------------------------
+
+void Backend::loadBranches() {
+    const int generation = ++m_branchesGeneration;
+    const QString repo = m_currentPath;
+    git(repo,
+        {"for-each-ref", "--sort=-committerdate",
+         "--format=%(refname)%1f%(refname:short)%1f%(worktreepath)%1f%(HEAD)", "refs/heads", "refs/remotes"},
+        [this, generation, repo](int, const QByteArray &out, const QByteArray &) {
+            if (generation != m_branchesGeneration || repo != m_currentPath)
+                return;
+            QVariantList local, remote;
+            QSet<QString> localNames;
+            QList<QStringList> remoteRefs;
+            for (const QString &line : QString::fromUtf8(out).split('\n', Qt::SkipEmptyParts)) {
+                const QStringList f = line.split(QChar(0x1f));
+                if (f.size() < 4)
+                    continue;
+                if (f[0].startsWith("refs/heads/")) {
+                    localNames << f[1];
+                    const QString worktree = QDir::cleanPath(f[2]);
+                    local << QVariantMap{{"name", f[1]},
+                                         {"remote", false},
+                                         {"current", f[3] == "*"},
+                                         {"worktree", f[2].isEmpty() || worktree == repo ? QString() : worktree}};
+                } else if (!f[0].endsWith("/HEAD")) {
+                    remoteRefs << f;
+                }
+            }
+            for (const QStringList &f : std::as_const(remoteRefs))
+                if (!localNames.contains(f[1].section('/', 1)))
+                    remote << QVariantMap{
+                        {"name", f[1]}, {"remote", true}, {"current", false}, {"worktree", QString()}};
+            m_branches = local + remote;
+            emit branchesChanged();
+        });
+}
+
+void Backend::switchBranch(const QString &name, bool remote) {
+    if (remote)
+        action("switch", {"switch", "--track", name});
+    else
+        action("switch", {"switch", name});
+}
+
+void Backend::createBranch(const QString &name) {
+    const QString trimmed = name.trimmed();
+    if (!trimmed.isEmpty())
+        action("switch", {"switch", "-c", trimmed});
+}
+
+// History ----------------------------------------------------------------
+
+void Backend::loadHistory() {
+    const int generation = ++m_historyGeneration;
+    const QString repo = m_currentPath;
+    if (m_unborn) {
+        m_commits.clear();
+        emit commitsChanged();
+        selectCommit(-1);
+        return;
+    }
+    // Commits the remote doesn't have yet are marked in the list.
+    QStringList unpushedArgs{"rev-list", "--max-count=" + QString::number(historyLength)};
+    if (!m_upstream.isEmpty())
+        unpushedArgs << "@{upstream}..HEAD";
+    else
+        unpushedArgs << "HEAD" << "--not" << "--remotes";
+    const bool hasRemote = !m_remote.isEmpty();
+    git(repo, unpushedArgs, [this, generation, repo, hasRemote](int, const QByteArray &unpushedOut, const QByteArray &) {
+        if (generation != m_historyGeneration || repo != m_currentPath)
+            return;
+        QSet<QString> unpushed;
+        if (hasRemote)
+            for (const QString &sha : QString::fromUtf8(unpushedOut).split('\n', Qt::SkipEmptyParts))
+                unpushed << sha;
+        git(repo,
+            {"log", "-n", QString::number(historyLength), "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D%x1e"},
+            [this, generation, repo, unpushed](int, const QByteArray &out, const QByteArray &) {
+                if (generation != m_historyGeneration || repo != m_currentPath)
+                    return;
+                QVariantList commits;
+                for (const QString &record : QString::fromUtf8(out).split(QChar(0x1e), Qt::SkipEmptyParts)) {
+                    const QStringList f = record.trimmed().split(QChar(0x1f));
+                    if (f.size() < 6)
+                        continue;
+                    commits << QVariantMap{{"sha", f[0]},          {"shortSha", f[1]}, {"author", f[2]},
+                                           {"time", f[3].toLongLong()}, {"summary", f[4]}, {"refs", f[5]},
+                                           {"unpushed", unpushed.contains(f[0])}};
+                }
+                // A new commit on top (one just made, pulled or switched to)
+                // is what the user wants to see; otherwise the selection stays.
+                const QString oldTop = m_commits.isEmpty() ? QString() : m_commits.constFirst().toMap().value("sha").toString();
+                const QString newTop = commits.isEmpty() ? QString() : commits.constFirst().toMap().value("sha").toString();
+                int selected = commits.isEmpty() ? -1 : 0;
+                if (oldTop == newTop)
+                    for (int i = 0; i < commits.size(); ++i)
+                        if (commits[i].toMap().value("sha").toString() == m_selectedCommitSha)
+                            selected = i;
+                m_commits = commits;
+                emit commitsChanged();
+                m_selectedCommit = -2; // so the selection below always loads
+                selectCommit(selected);
+            });
+    });
+}
+
+void Backend::selectCommit(int index) {
+    if (index == m_selectedCommit)
+        return;
+    m_selectedCommit = index >= 0 && index < m_commits.size() ? index : -1;
+    m_selectedCommitSha = m_selectedCommit >= 0 ? m_commits[m_selectedCommit].toMap().value("sha").toString() : QString();
+    emit selectedCommitChanged();
+    loadCommit();
+}
+
+void Backend::loadCommit() {
+    const int generation = ++m_commitGeneration;
+    ++m_commitDiffGeneration;
+    if (m_selectedCommit < 0) {
+        m_commitInfo.clear();
+        m_commitFiles.clear();
+        m_selectedCommitFile = -1;
+        m_commitDiff.clear();
+        m_commitDiffNote.clear();
+        emit commitInfoChanged();
+        emit commitDiffChanged();
+        return;
+    }
+    const QString repo = m_currentPath;
+    const QString sha = m_selectedCommitSha;
+    git(repo, {"show", "-s", "--format=%H%x1f%an%x1f%ae%x1f%at%x1f%B", sha},
+        [this, generation, repo, sha](int, const QByteArray &infoOut, const QByteArray &) {
+            if (generation != m_commitGeneration || repo != m_currentPath)
+                return;
+            const QStringList f = QString::fromUtf8(infoOut).split(QChar(0x1f));
+            QVariantMap info;
+            if (f.size() >= 5) {
+                const QString message = f[4].trimmed();
+                info = {{"sha", f[0]},
+                        {"author", f[1]},
+                        {"email", f[2]},
+                        {"time", f[3].toLongLong()},
+                        {"summary", message.section('\n', 0, 0)},
+                        {"body", message.section('\n', 1).trimmed()}};
+            }
+            git(repo, {"show", "--format=", "--name-status", "-z", "-M", "--diff-merges=first-parent", sha},
+                [this, generation, repo, info](int, const QByteArray &out, const QByteArray &) {
+                    if (generation != m_commitGeneration || repo != m_currentPath)
+                        return;
+                    const QVariantList files = parseNameStatus(out);
+                    m_commitInfo = info;
+                    m_commitFiles = files;
+                    emit commitInfoChanged();
+                    m_selectedCommitFile = -2;
+                    selectCommitFile(files.isEmpty() ? -1 : 0);
+                });
+        });
+}
+
+QVariantList Backend::parseNameStatus(const QByteArray &output) {
+    QVariantList files;
+    const QList<QByteArray> tokens = output.split('\0');
+    for (int i = 0; i + 1 < tokens.size(); ++i) {
+        const QString code = QString::fromUtf8(tokens[i]).trimmed();
+        if (code.isEmpty())
+            continue;
+        if ((code[0] == 'R' || code[0] == 'C') && i + 2 < tokens.size()) {
+            files << QVariantMap{{"path", QString::fromUtf8(tokens[i + 2])},
+                                 {"oldPath", code[0] == 'R' ? QString::fromUtf8(tokens[i + 1]) : QString()},
+                                 {"status", code[0] == 'R' ? "R" : "A"}};
+            i += 2;
+        } else {
+            files << QVariantMap{{"path", QString::fromUtf8(tokens[i + 1])},
+                                 {"oldPath", QString()},
+                                 {"status", statusLetter(code[0] == 'T' ? QChar('M') : code[0], ' ')}};
+            i += 1;
+        }
+    }
+    return files;
+}
+
+void Backend::selectCommitFile(int index) {
+    if (index == m_selectedCommitFile)
+        return;
+    m_selectedCommitFile = index >= 0 && index < m_commitFiles.size() ? index : -1;
+    loadCommitDiff();
+}
+
+void Backend::loadCommitDiff() {
+    const int generation = ++m_commitDiffGeneration;
+    if (m_selectedCommitFile < 0) {
+        m_commitDiff.clear();
+        m_commitDiffNote.clear();
+        emit commitDiffChanged();
+        return;
+    }
+    const QVariantMap file = m_commitFiles[m_selectedCommitFile].toMap();
+    QStringList args{"show", "--format=", "--no-ext-diff", "-M", "--diff-merges=first-parent",
+                     m_selectedCommitSha, "--", file.value("path").toString()};
+    if (!file.value("oldPath").toString().isEmpty())
+        args << file.value("oldPath").toString();
+    const QString repo = m_currentPath;
+    git(repo, args, [this, generation, repo](int, const QByteArray &out, const QByteArray &) {
+        if (generation != m_commitDiffGeneration || repo != m_currentPath)
+            return;
+        m_commitDiff = parseDiff(out, &m_commitDiffNote);
+        emit commitDiffChanged();
+    });
+}
+
+// Stashes ----------------------------------------------------------------
+
+QVariantList Backend::parseStashes(const QByteArray &output) {
+    // "On main: message" for a stash given a message, "WIP on main: abc123
+    // subject" for one git named after the last commit.
+    static const QRegularExpression subject("^(WIP on|On) (.+?): (.*)$");
+    QVariantList stashes;
+    for (const QString &line : QString::fromUtf8(output).split('\n', Qt::SkipEmptyParts)) {
+        const QStringList f = line.split(QChar(0x1f));
+        if (f.size() < 4)
+            continue;
+        const auto match = subject.match(f[2]);
+        const bool named = match.hasMatch() && match.captured(1) == "On";
+        stashes << QVariantMap{{"ref", f[0]},
+                               {"sha", f[1]},
+                               {"branch", match.hasMatch() ? match.captured(2) : QString()},
+                               {"message", named ? match.captured(3) : QString()},
+                               {"time", f[3].toLongLong()}};
+    }
+    return stashes;
+}
+
+void Backend::loadStashes() {
+    const int generation = ++m_stashesGeneration;
+    const QString repo = m_currentPath;
+    git(repo, {"stash", "list", "--format=%gd%x1f%H%x1f%gs%x1f%ct"},
+        [this, generation, repo](int, const QByteArray &out, const QByteArray &) {
+            if (generation != m_stashesGeneration || repo != m_currentPath)
+                return;
+            // Git keeps one list for every branch and worktree; like GitHub
+            // Desktop, show only the ones made on the branch that is out.
+            const QString branch = m_detached ? QStringLiteral("(no branch)") : m_branch;
+            m_stashes.clear();
+            for (const QVariant &stash : parseStashes(out))
+                if (stash.toMap().value("branch").toString() == branch)
+                    m_stashes << stash;
+            emit stashesChanged();
+            // The stash on show stays on show while it exists.
+            int selected = -1;
+            for (int i = 0; i < m_stashes.size(); ++i)
+                if (!m_selectedStashSha.isEmpty() && m_stashes[i].toMap().value("sha").toString() == m_selectedStashSha)
+                    selected = i;
+            if (selected != m_selectedStash) {
+                m_selectedStash = selected;
+                if (selected < 0)
+                    m_selectedStashSha.clear();
+                emit selectedStashChanged();
+            }
+        });
+}
+
+void Backend::selectStash(int index) {
+    if (index < 0 || index >= m_stashes.size())
+        return;
+    m_selectedStash = index;
+    m_selectedStashSha = m_stashes[index].toMap().value("sha").toString();
+    emit selectedStashChanged();
+    loadStash();
+}
+
+void Backend::loadStash() {
+    const int generation = ++m_stashGeneration;
+    ++m_stashDiffGeneration;
+    const QString repo = m_currentPath;
+    const QString sha = m_selectedStashSha;
+    m_stashInfo = m_stashes[m_selectedStash].toMap();
+    // A stash is a commit whose first parent is where it was made; its third
+    // parent, when there is one, holds the untracked files it took.
+    git(repo, {"diff", "--name-status", "-z", "-M", sha + "^1", sha},
+        [this, generation, repo, sha](int, const QByteArray &tracked, const QByteArray &) {
+            if (generation != m_stashGeneration || repo != m_currentPath)
+                return;
+            git(repo, {"show", "--format=", "--name-status", "-z", sha + "^3"},
+                [this, generation, repo, tracked](int code, const QByteArray &untracked, const QByteArray &) {
+                    if (generation != m_stashGeneration || repo != m_currentPath)
+                        return;
+                    QVariantList files = parseNameStatus(tracked);
+                    if (code == 0)
+                        for (QVariant file : parseNameStatus(untracked)) {
+                            QVariantMap map = file.toMap();
+                            map["untracked"] = true;
+                            files << map;
+                        }
+                    m_stashFiles = files;
+                    emit stashInfoChanged();
+                    m_selectedStashFile = -2;
+                    selectStashFile(files.isEmpty() ? -1 : 0);
+                });
+        });
+}
+
+void Backend::selectStashFile(int index) {
+    if (index == m_selectedStashFile)
+        return;
+    m_selectedStashFile = index >= 0 && index < m_stashFiles.size() ? index : -1;
+    loadStashDiff();
+}
+
+void Backend::loadStashDiff() {
+    const int generation = ++m_stashDiffGeneration;
+    if (m_selectedStashFile < 0) {
+        m_stashDiff.clear();
+        m_stashDiffNote.clear();
+        emit stashDiffChanged();
+        return;
+    }
+    const QVariantMap file = m_stashFiles[m_selectedStashFile].toMap();
+    const QString sha = m_selectedStashSha;
+    QStringList args = file.value("untracked").toBool()
+                           ? QStringList{"show", "--format=", "--no-ext-diff", sha + "^3", "--", file.value("path").toString()}
+                           : QStringList{"diff", "--no-ext-diff", "-M", sha + "^1", sha, "--", file.value("path").toString()};
+    if (!file.value("oldPath").toString().isEmpty())
+        args << file.value("oldPath").toString();
+    const QString repo = m_currentPath;
+    git(repo, args, [this, generation, repo](int, const QByteArray &out, const QByteArray &) {
+        if (generation != m_stashDiffGeneration || repo != m_currentPath)
+            return;
+        m_stashDiff = parseDiff(out, &m_stashDiffNote);
+        emit stashDiffChanged();
+    });
+}
+
+void Backend::stashAll() {
+    if (!m_changes.isEmpty())
+        action("stash", {"stash", "push", "--include-untracked"});
+}
+
+void Backend::stashChange(int index) {
+    if (index < 0 || index >= m_changes.size())
+        return;
+    const QVariantMap change = m_changes[index].toMap();
+    QByteArray paths = change.value("path").toString().toUtf8() + '\0';
+    if (!change.value("oldPath").toString().isEmpty())
+        paths += change.value("oldPath").toString().toUtf8() + '\0';
+    action("stash", {"stash", "push", "--include-untracked", "--pathspec-from-file=-", "--pathspec-file-nul"}, {},
+           paths);
+}
+
+void Backend::restoreStash(int index) {
+    if (index >= 0 && index < m_stashes.size())
+        action("restore", {"stash", "pop", m_stashes[index].toMap().value("ref").toString()});
+}
+
+void Backend::dropStash(int index) {
+    if (index >= 0 && index < m_stashes.size())
+        action("drop", {"stash", "drop", m_stashes[index].toMap().value("ref").toString()});
+}
+
+// Discarding ---------------------------------------------------------------
+
+void Backend::discardChange(int index) {
+    if (index >= 0 && index < m_changes.size())
+        discard({m_changes[index]});
+}
+
+void Backend::discardAll() {
+    discard(m_changes);
+}
+
+void Backend::discard(const QVariantList &changes) {
+    if (!m_busy.isEmpty() || m_currentPath.isEmpty() || changes.isEmpty())
+        return;
+    // Every file that is there now goes to the Trash first; one that can't
+    // keeps its changes, and git is only asked to restore the rest.
+    QByteArray tracked;
+    QStringList kept;
+    for (const QVariant &entry : changes) {
+        const QVariantMap change = entry.toMap();
+        const QString path = change.value("path").toString();
+        const QString file = QDir(m_currentPath).absoluteFilePath(path);
+        if (QFileInfo::exists(file) && !m_trash(file)) {
+            kept << path;
+            continue;
+        }
+        if (change.value("untracked").toBool())
+            continue;
+        tracked += path.toUtf8() + '\0';
+        if (!change.value("oldPath").toString().isEmpty())
+            tracked += change.value("oldPath").toString().toUtf8() + '\0';
+    }
+    const QString keptMessage = kept.isEmpty() ? QString()
+                                               : tr("These couldn't be moved to the Trash, so their changes were kept:")
+                                                     + "\n" + kept.join('\n');
+    if (tracked.isEmpty()) {
+        refresh();
+        if (!keptMessage.isEmpty())
+            fail(keptMessage);
+        return;
+    }
+    // A branch with no commits yet has nothing to go back to: the files
+    // only leave the index.
+    const QStringList restore = m_unborn
+        ? QStringList{"rm", "--cached", "-q", "-r", "--pathspec-from-file=-", "--pathspec-file-nul"}
+        : QStringList{"restore", "--source=HEAD", "--staged", "--worktree", "--pathspec-from-file=-", "--pathspec-file-nul"};
+    action("discard", restore, [this, keptMessage] {
+        if (!keptMessage.isEmpty())
+            fail(keptMessage);
+    }, tracked);
+}
+
+void Backend::copyText(const QString &text) const {
+    if (auto *clipboard = QGuiApplication::clipboard())
+        clipboard->setText(text);
+}
+
+// Actions ----------------------------------------------------------------
+
+void Backend::commit(const QString &summary, const QString &description) {
+    if (summary.trimmed().isEmpty() || !m_busy.isEmpty())
+        return;
+    QByteArray paths;
+    int included = 0;
+    for (const QVariant &change : std::as_const(m_changes)) {
+        const QVariantMap map = change.toMap();
+        if (!map.value("included").toBool())
+            continue;
+        ++included;
+        paths += map.value("path").toString().toUtf8() + '\0';
+        if (!map.value("oldPath").toString().isEmpty())
+            paths += map.value("oldPath").toString().toUtf8() + '\0';
+    }
+    if (included == 0)
+        return;
+    QStringList message{"-m", summary.trimmed()};
+    if (!description.trimmed().isEmpty())
+        message << "-m" << description.trimmed();
+
+    // Everything ticked goes in, and only that: the paths are staged, then
+    // committed on their own, so anything else the user staged stays staged.
+    // They go through stdin, so thousands of them never overflow a command line.
+    const QStringList pathspec{"--pathspec-from-file=-", "--pathspec-file-nul"};
+    const bool everything = included == m_changes.size();
+    const QString repo = m_currentPath;
+    setBusy("commit");
+    git(repo, everything ? QStringList{"add", "--all"} : QStringList{"add", "--all"} + pathspec,
+        [this, repo, message, pathspec, everything, paths](int code, const QByteArray &, const QByteArray &err) {
+            if (code != 0) {
+                setBusy({});
+                fail(QString::fromUtf8(err));
+                refresh();
+                return;
+            }
+            git(repo, everything ? QStringList{"commit"} + message : QStringList{"commit"} + message + pathspec,
+                [this](int code, const QByteArray &out, const QByteArray &err) {
+                    setBusy({});
+                    if (code != 0)
+                        fail(QString::fromUtf8(err.trimmed().isEmpty() ? out : err));
+                    else
+                        emit committed();
+                    refresh();
+                },
+                everything ? QByteArray() : paths);
+        },
+        everything ? QByteArray() : paths);
+}
+
+void Backend::fetch() {
+    QStringList args{"fetch", "--prune"};
+    if (!m_remote.isEmpty())
+        args << m_remote;
+    action("fetch", args);
+}
+
+void Backend::pull() {
+    action("pull", {"pull", "--no-edit"});
+}
+
+void Backend::push() {
+    if (m_upstream.isEmpty() && !m_remote.isEmpty())
+        action("push", {"push", "--set-upstream", m_remote, "HEAD"});
+    else
+        action("push", {"push"});
+}
+
+void Backend::action(const QString &name, const QStringList &args, std::function<void()> after,
+                     const QByteArray &input) {
+    if (!m_busy.isEmpty() || m_currentPath.isEmpty())
+        return;
+    setBusy(name);
+    git(m_currentPath, args,
+        [this, after](int code, const QByteArray &out, const QByteArray &err) {
+            setBusy({});
+            if (code != 0)
+                fail(QString::fromUtf8(err.trimmed().isEmpty() ? out : err));
+            else if (after)
+                after();
+            refresh();
+        },
+        input);
+}
+
+void Backend::git(const QString &repo, const QStringList &args, Done done, const QByteArray &input) {
+    auto *process = new QProcess(this);
+    process->setWorkingDirectory(repo);
+    process->setProcessEnvironment(gitEnvironment());
+    // A push still running when the window closes finishes before the app quits.
+    auto locker = std::make_shared<QEventLoopLocker>();
+    connect(process, &QProcess::finished, this, [process, done, locker](int code, QProcess::ExitStatus status) {
+        done(status == QProcess::NormalExit ? code : -1, process->readAllStandardOutput(),
+             process->readAllStandardError());
+        process->deleteLater();
+    });
+    connect(process, &QProcess::errorOccurred, this, [process, done, locker](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart)
+            return;
+        done(-1, {}, "git could not be started. Is it installed?");
+        process->deleteLater();
+    });
+    process->start("git", gitPrefix + args);
+    if (!input.isEmpty())
+        process->write(input);
+    process->closeWriteChannel();
+}
+
+void Backend::setBusy(const QString &busy) {
+    if (m_busy == busy)
+        return;
+    m_busy = busy;
+    emit busyChanged();
+}
+
+void Backend::fail(const QString &message) {
+    QString text = message.trimmed();
+    if (text.size() > 2000)
+        text = text.left(2000) + QStringLiteral("…");
+    m_error = text;
+    emit errorChanged();
+}
+
+void Backend::clearError() {
+    if (m_error.isEmpty())
+        return;
+    m_error.clear();
+    emit errorChanged();
+}
