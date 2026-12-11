@@ -1004,11 +1004,44 @@ private slots:
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!branches->property("visible").toBool());
 
+        // A toolbar button opens its list, and a second click on it closes
+        // the list instead of opening it again.
+        auto clickCenter = [&](QQuickItem *target) {
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
+        };
+        auto *branchButton = item(window->contentItem(), "branchButton");
+        clickCenter(repositoryButton);
+        QTRY_VERIFY(repositories->property("opened").toBool());
+        clickCenter(repositoryButton);
+        QTRY_VERIFY(!repositories->property("visible").toBool());
+        QTest::qWait(150);
+        QVERIFY(!repositories->property("opened").toBool());
+        clickCenter(branchButton);
+        QTRY_VERIFY(branches->property("opened").toBool());
+        clickCenter(branchButton);
+        QTRY_VERIFY(!branches->property("visible").toBool());
+        // With one list open, another button switches to its own list.
+        clickCenter(repositoryButton);
+        QTRY_VERIFY(repositories->property("opened").toBool());
+        clickCenter(branchButton);
+        QTRY_VERIFY(branches->property("opened").toBool());
+        QTRY_VERIFY(!repositories->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!branches->property("visible").toBool());
+
         // In a worktree, the toolbar still names the repository, and the
         // worktree beside it.
         auto *worktreeButton = item(window->contentItem(), "worktreeButton");
         QTRY_VERIFY(worktreeButton->isVisible());
         QCOMPARE(worktreeButton->property("value").toString(), QString("Main worktree"));
+        auto *worktreeList = window->findChild<QObject *>("worktrees");
+        clickCenter(worktreeButton);
+        QTRY_VERIFY(worktreeList->property("opened").toBool());
+        clickCenter(worktreeButton);
+        QTRY_VERIFY(!worktreeList->property("visible").toBool());
+        QTest::qWait(150);
+        QVERIFY(!worktreeList->property("opened").toBool());
         backend.openRepository(dir.filePath("repos/project-side"));
         QTRY_COMPARE(worktreeButton->property("value").toString(), QString("project-side"));
         QCOMPARE(repositoryButton->property("value").toString(), QString("project"));

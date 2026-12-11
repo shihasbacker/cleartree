@@ -96,6 +96,17 @@ Rectangle {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: root.clicked()
+        // Pressing outside an open list closes it before this press arrives,
+        // so a click on the button of an open list would open it again.
+        // Remember the list was open, and let that click only close it.
+        property bool wasOpen: false
+        onPressed: wasOpen = root.open || Date.now() - root.closedAt < 300
+        onClicked: {
+            if (!wasOpen || root.open)
+                root.clicked()
+            wasOpen = false
+        }
     }
+    property double closedAt: 0
+    onOpenChanged: if (!open) closedAt = Date.now()
 }
