@@ -1,46 +1,123 @@
 # Cleartree
 
-A window onto your git repositories, laid out like GitHub Desktop: pick a
-repository and a branch across the top, see what changed on the left, and
-the diff on the right. It finds every repository under `~/Documents` and
-lists the ones on GitHub, grouped by owner, with each one's worktrees under
-it; **Show more** reveals the rest, and the pin keeps one in the list. It
-marks the ones with uncommitted changes (●), commits to push (↑) or commits
-to pull (↓). In a worktree, the toolbar names the repository, and the worktree
-beside it.
+**A clean, minimal git client for Linux.** Pick a repository and a branch,
+see what changed, read the diff, commit. Nothing else gets in the way.
+
+![Cleartree's changes view in five Omarchy themes: Tokyo Night, Catppuccin Latte, Gruvbox, Rosé Pine and Everforest](docs/screenshots/themes.png)
+
+## Why Cleartree
+
+GitHub Desktop gets one thing very right: a clear view of your changes and
+their diffs, with the repository and branch across the top. On Linux we
+looked for something like it and didn't find one we liked. The git clients
+we tried showed too much at once: panels, toolbars and graphs competing with
+the one thing you came to read, the diff.
+
+Cleartree keeps that one view and leaves out the clutter. It is a small
+native app (C++ and Qt Quick) that runs your own `git`, follows your
+desktop's look, and stays out of the way.
+
+- **Clean and minimal.** Changes on the left, the diff on the right, a
+  commit box underneath. Settings fit on one screen.
+- **Made for Omarchy.** Cleartree follows the [Omarchy](https://omarchy.org)
+  theme live, whichever one you pick, and its icon is drawn in the theme's
+  colors by Omarchy's icon set, like Omarchy's own apps.
+- **At home on any Linux desktop.** Elsewhere it follows your desktop's light
+  or dark preference, with palettes of its own.
+- **Your git, as it is.** SSH keys, `~/.ssh/config`, credential helpers and
+  hooks work exactly as they do in a terminal.
+
+## Features
 
 - **Changes:** every changed file, with a tick for whether the next commit
-  takes it. Write a summary and a description, and commit only what is ticked.
-  Right-click a file, or use ⋯ for all of them, to stash or discard. Discarded
-  files go to the Trash first, so they can be brought back.
-- **Stashes:** listed above the commit box; pick one to see its files and
-  diffs, then restore it or delete it.
+  takes it. Write a summary and a description, and commit only what is
+  ticked. Right-click a file, or use ⋯ for all of them, to stash or discard.
+  Discarded files go to the Trash first, so they can be brought back.
 - **History:** the branch's commits, newest first, the ones not pushed yet
   marked; pick one to see its message, its files and their diffs.
+- **Stashes:** listed above the commit box; pick one to see its files and
+  diffs, then restore it or delete it.
 - **Branches:** switch, create, or check out a remote branch. A branch already
   checked out in another worktree opens that worktree instead.
+- **Worktrees:** each repository's worktrees are listed under it, and the
+  toolbar names the worktree you're in.
 - **Remote:** one button that fetches, pulls, pushes or publishes the branch,
   whichever comes next, and says when the repository last fetched.
+- **Repositories:** Cleartree finds the repositories in the folders you
+  choose, groups the ones on GitHub by owner, and marks the ones with
+  uncommitted changes (●), commits to push (↑) or commits to pull (↓).
+- **Clone from URL:** paste an HTTPS or SSH URL, choose a folder, and
+  Cleartree clones it and opens it.
+- **Keyboard first:** everything above has a shortcut (see below).
 
-Drag the lines between the toolbar buttons and between the panes to resize
-them; Cleartree remembers where they were.
+Git is never left waiting for a password: a remote that asks for one fails
+with a note to sign in once from a terminal.
 
-Cleartree runs your own `git`, so SSH keys, `~/.ssh/config`, credential
-helpers and hooks work exactly as they do in a terminal. Git is never left
-waiting for a password: a remote that asks for one fails with a note to sign
-in once from a terminal.
+![The history of a branch](docs/screenshots/history-dark.png)
 
-To get a repository that isn't on disk yet, choose **Clone from URL** in the
-welcome window or in Settings: paste an HTTPS or SSH URL and choose where it
-goes, either one of the folders Cleartree already searches or any other folder
-(Browse can make a new one). Cleartree clones it there, searches that folder
-from then on if it didn't already, and opens the new repository.
+### Light and dark
 
+On any desktop, Cleartree follows your light or dark preference, or the one
+you pick in Settings:
+
+![Cleartree in its light theme](docs/screenshots/light.png)
+
+![Cleartree in its dark theme](docs/screenshots/dark.png)
+
+### Omarchy themes
+
+Cleartree reads the Omarchy theme's palette and switches with it, live, in
+the window and in the app launcher, as the screenshot at the top shows.
+Under Omarchy, Cleartree adds its icon to the papercraft icon set
+(`~/.config/omarchy/icons/papercraft/cleartree.svg.tpl`), and Omarchy draws
+it in every theme's colors, even while Cleartree is closed. Settings → Light
+or Dark overrides the theme's brightness for the window only.
+
+## Install
+
+### Arch Linux and Omarchy (AUR)
+
+Cleartree is packaged on the AUR as
+[`cleartree-git`](https://aur.archlinux.org/packages/cleartree-git), built
+from the latest `main`:
+
+```sh
+yay -S cleartree-git      # or: paru -S cleartree-git
+```
+
+Without an AUR helper:
+
+```sh
+git clone https://aur.archlinux.org/cleartree-git.git
+cd cleartree-git
+makepkg -si
+```
+
+The package's recipe is kept in this repository too, in
+[`packaging/aur`](packaging/aur/PKGBUILD).
+
+### From source
+
+You need git, CMake, a C++17 compiler, and Qt 6 with Qt Quick and Qt SVG.
+
+```sh
+# Arch Linux
+sudo pacman -S --needed git base-devel cmake qt6-base qt6-declarative qt6-svg
+
+git clone https://github.com/shihasbacker/cleartree.git
+cd cleartree
+bin/test                                  # build and run the tests
+cmake --install build --prefix ~/.local   # put it in the app launcher
+```
+
+Then open Cleartree from your launcher, or run `cleartree`.
 `cleartree <folder>` opens that repository; otherwise it opens the last one.
 
-Under Omarchy, Cleartree adds its icon to the papercraft icon set, so Omarchy
-draws it in each theme's colors, as it does its own apps. Elsewhere the icon
-follows the desktop's light or dark look.
+## Getting started
+
+The first time it opens, Cleartree asks for a folder that holds your git
+repositories, or for a repository to clone. Add more folders, or clone more
+repositories, in Settings (the gear in the top right, or Ctrl+,).
 
 ## Shortcuts
 
@@ -49,24 +126,46 @@ follows the desktop's light or dark look.
 | Ctrl+T | Choose a repository |
 | Ctrl+B | Choose a branch |
 | Ctrl+Shift+N | New branch |
+| Ctrl+E | Choose a worktree |
 | Ctrl+1 / Ctrl+2 | Changes / History |
 | ↑ ↓ | Move through files or commits |
 | Space | Tick or untick the file for the commit |
 | Ctrl+Enter | Commit |
 | Ctrl+Shift+S | Stash all changes |
 | Ctrl+Shift+Backspace | Discard all changes (asks first) |
-| Ctrl+E | Choose a worktree |
 | Ctrl+Shift+T | Fetch |
 | Ctrl+Shift+P | Pull |
 | Ctrl+P | Push |
 | F5 | Refresh |
 | Shift+F5 | Look for repositories again |
+| Ctrl+, | Settings |
 | F1 or Ctrl+? | Show or hide the shortcuts |
 | Ctrl+Q | Quit |
 
-## Build
+Drag the lines between the toolbar buttons and between the panes to resize
+them; Cleartree remembers where they were.
 
-```sh
-bin/test                                  # build and run the tests
-cmake --install build --prefix ~/.local   # put it in the app launcher
-```
+## Languages
+
+Cleartree follows Omarchy's language, and comes in English and Danish. A new
+language is one file in [`src/i18n`](src/i18n); see
+[CONTRIBUTING.md](CONTRIBUTING.md#translations).
+
+## Contributing
+
+Everyone is welcome: bug reports, ideas, fixes, translations and design
+feedback all help. Open an [issue](https://github.com/shihasbacker/cleartree/issues)
+to report a bug or suggest something, or a
+[pull request](https://github.com/shihasbacker/cleartree/pulls) to change
+something. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test,
+and send a change.
+
+Cleartree's maintainers review every pull request before it is merged into
+`main`. If you find a security problem, please report it privately as
+[SECURITY.md](SECURITY.md) explains, not in an issue.
+
+## License
+
+Cleartree is free software under the [MIT License](LICENSE): use it, change
+it, and share it. It started from the Omarchy app templates, which are MIT
+too.

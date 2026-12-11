@@ -1,0 +1,35 @@
+name: Bug report
+description: Something in Cleartree doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+      placeholder: |
+        1. Open a repository with a stash
+        2. Pick the stash
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: For anything you can see, a screenshot helps a lot.
+  - type: input
+    id: version
+    attributes:
+      label: Cleartree version
+      description: "`pacman -Q cleartree-git`, or the commit you built."
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: Distribution, desktop (Omarchy or another), and theme.
+      placeholder: Omarchy 4.6, Tokyo Night
+    validations:
+      required: true

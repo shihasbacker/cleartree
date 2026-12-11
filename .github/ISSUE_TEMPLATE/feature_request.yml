@@ -1,0 +1,19 @@
+name: Feature request
+description: An idea for Cleartree.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Cleartree stays clean and minimal, so describe the problem first; the simplest fix for it may not be a new button.
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you're trying to do, and what gets in the way.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How Cleartree could help. A sketch or a screenshot of another app is welcome.
