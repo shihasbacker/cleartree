@@ -19,6 +19,9 @@
         <file alias="FileRow.qml">FileRow.qml</file>
         <file alias="PaneHandle.qml">PaneHandle.qml</file>
         <file alias="SettingsDialog.qml">SettingsDialog.qml</file>
+        <file alias="FolderAdder.qml">FolderAdder.qml</file>
+        <file alias="AppearanceSwitch.qml">AppearanceSwitch.qml</file>
+        <file alias="WelcomeDialog.qml">WelcomeDialog.qml</file>
         <file alias="branchyard.svg">../share/branchyard.svg</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>

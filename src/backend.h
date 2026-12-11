@@ -11,6 +11,8 @@
 #include <QVariantMap>
 #include <functional>
 
+class FilePicker;
+
 // Everything Branchyard knows about the user's repositories, and every git
 // command it runs. Git itself does the work: Branchyard runs the git the user
 // already has, asynchronously, so their SSH keys, credentials, hooks and
@@ -85,7 +87,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
 
 public:
-    // roots are the folders searched for repositories; settingsPath is where
+    // roots are the folders searched for repositories, else the ones the user
+    // chose, else none; settingsPath is where
     // the last open repository is remembered. Tests pass temp directories.
     explicit Backend(const QStringList &roots = {}, const QString &settingsPath = {}, QObject *parent = nullptr);
     ~Backend() override;
@@ -137,6 +140,9 @@ public:
     // false for a folder that doesn't exist or is already searched.
     Q_INVOKABLE bool addRoot(const QString &path);
     Q_INVOKABLE void removeRoot(const QString &path);
+    // Asks for a folder with the desktop's chooser and adds it; a folder that
+    // can't be added, or a chooser that fails, says why in folderPickFailed.
+    Q_INVOKABLE void browseFolder();
     // Keeps a repository that isn't on GitHub in the list, or stops keeping it.
     Q_INVOKABLE void setPinned(const QString &path, bool pinned);
     Q_INVOKABLE void openRepository(const QString &path);
@@ -171,6 +177,8 @@ public:
     // How discarded files reach the Trash; tests use a folder of their own.
     using Trash = std::function<bool(const QString &path)>;
     void setTrash(Trash trash) { m_trash = std::move(trash); }
+    // The folder chooser; tests give a fake one. The backend takes it over.
+    void setFilePicker(FilePicker *picker);
 
     // Parsers, public so the tests can feed them git's output directly.
     struct Status {
@@ -193,6 +201,7 @@ public:
 signals:
     void repositoriesChanged();
     void rootsChanged();
+    void folderPickFailed(const QString &message);
     void scanningChanged();
     void currentChanged();
     void worktreesChanged();
@@ -250,6 +259,7 @@ private:
     bool m_rescanAgain = false;
     // Whether the user chose the folders, so they are saved.
     bool m_rootsChosen = false;
+    FilePicker *m_filePicker = nullptr;
     QFutureWatcher<QVariantList> m_scan;
     QFutureWatcher<QPair<QString, Status>> m_statuses;
     QTimer m_publishRepositories;

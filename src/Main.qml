@@ -36,6 +36,7 @@ ApplicationWindow {
         property var commit
     }
     Component.onCompleted: {
+        welcomeIfNeeded()
         if (layout.toolbar)
             toolbarSplit.restoreState(layout.toolbar)
         if (layout.panes)
@@ -698,6 +699,26 @@ ApplicationWindow {
         objectName: "settings"
         anchors.centerIn: Overlay.overlay
         width: Math.min(520, win.width - 48)
+        onClosed: win.welcomeIfNeeded()
+    }
+
+    // Asks for a folder to search while there is none: on the first run, and
+    // once Settings closes after the last one was removed.
+    WelcomeDialog {
+        id: welcome
+        objectName: "welcome"
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(500, win.width - 48)
+    }
+    function welcomeIfNeeded() {
+        if (backend.roots.length === 0 && !settings.visible)
+            welcome.open()
+        else if (backend.roots.length > 0)
+            welcome.close()
+    }
+    Connections {
+        target: backend
+        function onRootsChanged() { win.welcomeIfNeeded() }
     }
 
     // Asks before something that can't simply be undone. Escape says no.

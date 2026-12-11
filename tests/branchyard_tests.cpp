@@ -18,6 +18,7 @@
 #include <QtTest>
 
 #include "backend.h"
+#include "filepicker.h"
 #include "theme.h"
 #include "translator.h"
 
@@ -201,6 +202,22 @@ QMap<QString, bool> translatables(const QString &folder, QStringList *problems) 
 }
 
 } // namespace
+
+// Answers every request with the folder it was given, or with a failure.
+class FakePicker : public FilePicker {
+    Q_OBJECT
+public:
+    QString answer;
+    QString failure;
+    int asked = 0;
+    void pickFolder(const QString &) override {
+        ++asked;
+        if (!failure.isEmpty())
+            emit failed(failure);
+        else
+            emit folderSelected(QUrl::fromLocalFile(answer));
+    }
+};
 
 class BranchyardTests : public QObject {
     Q_OBJECT
@@ -598,6 +615,31 @@ private slots:
         Backend again({}, root.filePath("settings.json"));
         QCOMPARE(again.roots(), QStringList({root.filePath("two")}));
         Q_UNUSED(a);
+
+        // Browse asks the desktop's chooser, and says why a pick isn't added.
+        {
+            Backend backend({root.filePath("two")}, root.filePath("browse.json"));
+            auto *picker = new FakePicker;
+            backend.setFilePicker(picker);
+            QSignalSpy failed(&backend, &Backend::folderPickFailed);
+            picker->answer = root.filePath("one");
+            backend.browseFolder();
+            QCOMPARE(backend.roots(), QStringList({root.filePath("two"), root.filePath("one")}));
+            backend.browseFolder();
+            QCOMPARE(failed.count(), 1);
+            QCOMPARE(failed.last().first().toString(), QString("That folder is already in the list"));
+            picker->failure = "no portal";
+            backend.browseFolder();
+            QCOMPARE(failed.last().first().toString(), QString("no portal"));
+            QCOMPARE(picker->asked, 3);
+            QTRY_VERIFY(!backend.scanning());
+        }
+
+        // On a first run there are none, rather than a guess.
+        Backend first({}, root.filePath("fresh.json"));
+        QVERIFY(first.roots().isEmpty());
+        QTRY_VERIFY(!first.scanning());
+        QVERIFY(first.repositories().isEmpty());
     }
 
     void themeModeOverridesOnlyWhenItDiffers() {
@@ -1013,9 +1055,9 @@ private slots:
         QTRY_VERIFY(!settings->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_Comma, Qt::ControlModifier);
         QTRY_VERIFY(settings->property("opened").toBool());
-        auto *overlay = window->contentItem();
-        QTRY_COMPARE(item(overlay, "folderList")->property("count").toInt(), 1);
-        auto *light = item(overlay, "appearance-light");
+        auto *settingsContent = qvariant_cast<QQuickItem *>(settings->property("contentItem"));
+        QTRY_COMPARE(item(settingsContent, "folderList")->property("count").toInt(), 1);
+        auto *light = item(settingsContent, "appearance-light");
         QVERIFY(light);
         QTRY_VERIFY(light->isVisible() && light->width() > 0);
         QTest::mouseClick(window, Qt::LeftButton, {}, light->mapToScene(QPointF(light->width() / 2, light->height() / 2)).toPoint());
@@ -1023,6 +1065,31 @@ private slots:
         QVERIFY(theme.light());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!settings->property("visible").toBool());
+
+        // With folders to search, nobody is welcomed; removing the last one
+        // asks for another, and adding one closes it.
+        auto *welcome = window->findChild<QObject *>("welcome");
+        QVERIFY(!welcome->property("visible").toBool());
+        backend.removeRoot(dir.filePath("repos"));
+        QTRY_VERIFY(welcome->property("opened").toBool());
+        // It stays until a folder is added.
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTest::qWait(300);
+        QVERIFY(welcome->property("opened").toBool());
+        auto *welcomeContent = qvariant_cast<QQuickItem *>(welcome->property("contentItem"));
+        auto *folderPath = item(welcomeContent, "folderPath");
+        QVERIFY(folderPath);
+        folderPath->forceActiveFocus();
+        folderPath->setProperty("text", dir.filePath("missing"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QVERIFY(backend.roots().isEmpty());
+        QVERIFY(welcome->property("opened").toBool());
+        folderPath->setProperty("text", dir.filePath("repos"));
+        QTest::keyClick(window, Qt::Key_Return);
+        QCOMPARE(backend.roots(), QStringList{dir.filePath("repos")});
+        QTRY_VERIFY(!welcome->property("visible").toBool());
+        // It offers the look too.
+        QVERIFY(item(welcomeContent, "appearance-dark"));
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

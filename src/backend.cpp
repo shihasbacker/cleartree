@@ -1,4 +1,5 @@
 #include "backend.h"
+#include "portalfilepicker.h"
 
 #include <QDateTime>
 #include <QDir>
@@ -110,18 +111,14 @@ Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject 
         m_requestedPath = saved.value("last").toString();
         for (const QJsonValue &path : saved.value("pinned").toArray())
             m_pinned << path.toString();
-        // Folders the user chose win over the default, but not over folders
-        // passed in (tests).
+        // Folders passed in (tests) win over the saved ones. With neither,
+        // there are none, and the window asks for one.
         if (saved.contains("folders")) {
             m_rootsChosen = true;
             if (m_roots.isEmpty())
                 for (const QJsonValue &path : saved.value("folders").toArray())
                     m_roots << path.toString();
         }
-    }
-    if (m_roots.isEmpty() && !m_rootsChosen) {
-        const QString documents = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);
-        m_roots << (QFileInfo(documents).isDir() ? documents : QDir::homePath());
     }
 
     // Many repositories report their status at nearly the same moment; the
@@ -161,6 +158,7 @@ Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject 
         updateRepositoryEntry(result.first, result.second);
     });
 
+    setFilePicker(new PortalFilePicker(this));
     rescan();
 }
 
@@ -391,6 +389,24 @@ void Backend::removeRoot(const QString &path) {
     emit rootsChanged();
     saveSettings();
     rescan();
+}
+
+void Backend::setFilePicker(FilePicker *picker) {
+    if (m_filePicker)
+        m_filePicker->deleteLater();
+    m_filePicker = picker;
+    m_filePicker->setParent(this);
+    connect(m_filePicker, &FilePicker::failed, this, &Backend::folderPickFailed);
+    connect(m_filePicker, &FilePicker::folderSelected, this, [this](const QUrl &url) {
+        const QString path = url.toLocalFile();
+        if (!addRoot(path))
+            emit folderPickFailed(m_roots.contains(QDir::cleanPath(path)) ? tr("That folder is already in the list")
+                                                                         : tr("No such folder"));
+    });
+}
+
+void Backend::browseFolder() {
+    m_filePicker->pickFolder(tr("Add a folder"));
 }
 
 void Backend::refreshRepositoryStatuses() {
