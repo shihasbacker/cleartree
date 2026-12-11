@@ -1039,6 +1039,17 @@ void Backend::loadStashes() {
 }
 
 void Backend::selectStash(int index) {
+    // -1 lets go of the stash, and the right side shows the changes again.
+    if (index == -1) {
+        if (m_selectedStash < 0)
+            return;
+        ++m_stashGeneration;
+        ++m_stashDiffGeneration;
+        m_selectedStash = -1;
+        m_selectedStashSha.clear();
+        emit selectedStashChanged();
+        return;
+    }
     if (index < 0 || index >= m_stashes.size())
         return;
     m_selectedStash = index;

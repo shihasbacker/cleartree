@@ -159,6 +159,7 @@ Item {
                 spacing: 0
 
                 Item {
+                    objectName: "stashHeader"
                     Layout.fillWidth: true
                     Layout.preferredHeight: 34
                     RowLayout {
@@ -190,7 +191,12 @@ Item {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: stashSection.expanded = !stashSection.expanded
+                        onClicked: {
+                            stashSection.expanded = !stashSection.expanded
+                            // Folded away, a stash no longer holds the right side.
+                            if (!stashSection.expanded)
+                                backend.selectStash(-1)
+                        }
                     }
                 }
                 ListView {

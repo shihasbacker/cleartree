@@ -954,6 +954,21 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, stashList->mapToScene(QPointF(stashList->width() / 2, 20)).toPoint());
         auto *stashPane = item(window->contentItem(), "stashPane");
         QTRY_VERIFY(stashPane->isVisible());
+        // Folding the stashes away leaves the stash, and the right side goes
+        // back to what it showed before; unfolding them picks one again.
+        auto *stashHeader = item(window->contentItem(), "stashHeader");
+        auto clickHeader = [&] {
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              stashHeader->mapToScene(QPointF(stashHeader->width() / 2, stashHeader->height() / 2)).toPoint());
+        };
+        clickHeader();
+        QTRY_COMPARE(backend.selectedStash(), -1);
+        QTRY_VERIFY(!stashPane->isVisible());
+        QTRY_VERIFY(item(window->contentItem(), "noChanges")->isVisible());
+        clickHeader();
+        QTRY_VERIFY(stashList->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, {}, stashList->mapToScene(QPointF(stashList->width() / 2, 20)).toPoint());
+        QTRY_VERIFY(stashPane->isVisible());
         auto *restore = item(stashPane, "restoreStash");
         QTRY_VERIFY(restore->isVisible());
         QTest::mouseClick(window, Qt::LeftButton, {}, restore->mapToScene(QPointF(restore->width() / 2, restore->height() / 2)).toPoint());
