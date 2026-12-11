@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "appicon.h"
 #include "backend.h"
 #include "offline.h"
 #include "theme.h"
@@ -35,6 +36,7 @@ int main(int argc, char *argv[]) {
     app.installTranslator(&translator);
 
     Theme theme;
+    followThemeWithIcon(theme);
     // `cleartree <folder>` opens that repository; otherwise the last one.
     Backend backend;
     const QStringList arguments = app.arguments().mid(1);

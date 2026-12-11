@@ -17,8 +17,10 @@
 #include <QTcpServer>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QXmlStreamReader>
 #include <QtTest>
 
+#include "appicon.h"
 #include "backend.h"
 #include "filepicker.h"
 #include "offline.h"
@@ -879,6 +881,71 @@ private slots:
         QVERIFY(write(dir.path() + "/theme/colors.toml", "accent = \"#112233\"\n"));
         Theme omarchy(dir.path());
         QVERIFY(omarchy.omarchy());
+    }
+
+    void themeKnowsTheDesktopsOwnPalette() {
+        // What the desktop shows, like the app's icon, follows the desktop
+        // whatever the window's mode: without Omarchy, Cleartree's own palette
+        // in the desktop's brightness (dark offscreen, which has none)...
+        QTemporaryDir dir;
+        Theme theme(dir.path());
+        theme.setMode("light");
+        QCOMPARE(theme.background(), QColor("#ffffff"));
+        QVERIFY(!theme.desktopLight());
+        QCOMPARE(theme.desktopColors().value("background"), QColor("#0d1117"));
+
+        // ...and with Omarchy, its theme's, even while the window is forced
+        // into the other brightness.
+        QVERIFY(QDir(dir.path()).mkpath("theme"));
+        QVERIFY(write(dir.path() + "/theme/colors.toml",
+                      "background = \"#fafafa\"\nforeground = \"#111111\"\naccent = \"#112233\"\n"));
+        Theme omarchy(dir.path());
+        omarchy.setMode("dark");
+        QCOMPARE(omarchy.background(), QColor("#0d1117"));
+        QVERIFY(omarchy.desktopLight());
+        QCOMPARE(omarchy.desktopColors().value("background"), QColor("#fafafa"));
+    }
+
+    void appIconTakesThePalettesColors() {
+        QFile bundled(":/cleartree.svg");
+        QVERIFY(bundled.open(QIODevice::ReadOnly));
+        const QByteArray original = bundled.readAll();
+        QCOMPARE(appIconSvg({}), original);
+
+        const QByteArray svg = appIconSvg({{"background", QColor("#000000")}, {"foreground", QColor("#ffffff")},
+                                           {"accent", QColor("#123456")}, {"green", QColor("#00ff00")},
+                                           {"red", QColor("#ff0000")}});
+        for (const char *color : {"#000000", "#ffffff", "#123456", "#00ff00", "#ff0000"})
+            QVERIFY2(svg.contains(color), color);
+        // The unchanged line, between the background and foreground.
+        QVERIFY(svg.contains(QColor::fromRgbF(0.35, 0.35, 0.35).name().toUtf8()));
+        for (const char *color : {"#1a1b26", "#c0caf5", "#FFD60A", "#9ece6a", "#565f89", "#f7768e"})
+            QVERIFY2(!svg.contains(color), color);
+
+        // Cleartree knows its own icon in any colors, and only its own.
+        QVERIFY(isAppIconSvg(original));
+        QVERIFY(isAppIconSvg(svg));
+        QVERIFY(!isAppIconSvg("<svg xmlns=\"http://www.w3.org/2000/svg\"/>"));
+        QVERIFY(!isAppIconSvg({}));
+    }
+
+    void omarchyDrawingIsAnIconTemplate() {
+        // Omarchy fills in {{ key }}, {{ mix a b n% }} and the like from each
+        // theme; with those filled in, it is an SVG, using only keys every
+        // theme resolves.
+        QFile file(":/omarchy/cleartree.svg.tpl");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QString drawing = QString::fromUtf8(file.readAll());
+        static const QRegularExpression token(R"(\{\{\s*([^}]*?)\s*\}\})");
+        static const QRegularExpression known(R"(^(?:icon_[a-z_]+|green|foreground|mix icon_[a-z_]+ (?:icon_[a-z_]+|foreground) \d+%)$)");
+        for (auto it = token.globalMatch(drawing); it.hasNext();) {
+            const QString key = it.next().captured(1);
+            QVERIFY2(known.match(key).hasMatch(), qPrintable(key));
+        }
+        QXmlStreamReader xml(QString(drawing).replace(token, "#808080"));
+        while (!xml.atEnd())
+            xml.readNext();
+        QVERIFY2(!xml.hasError(), qPrintable(xml.errorString()));
     }
 
     void themeReadsThePalette() {

@@ -43,6 +43,12 @@ public:
     int radius() const { return m_radius; }
     QString mode() const { return m_mode; }
     bool omarchy() const { return !m_themeColors.isEmpty(); }
+    // The desktop's own palette, whatever the window's mode: the Omarchy
+    // theme's, or without one Cleartree's own in the brightness the desktop
+    // prefers. For what the desktop shows rather than the window, like the
+    // app's icon.
+    QHash<QString, QColor> desktopColors() const;
+    bool desktopLight() const;
     void setMode(const QString &mode);
 
     struct Palette {

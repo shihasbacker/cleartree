@@ -72,10 +72,11 @@ Theme::Theme(const QString &directory, QObject *parent, const QString &hyprctl, 
     connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { m_debounce.start(); });
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_debounce.start(); });
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
-    // Without Omarchy, "system" follows the desktop switching light and dark.
+    // Without Omarchy, the desktop switching light and dark changes "system"
+    // and the desktop's own palette, whatever the mode.
     if (qGuiApp)
         connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
-            if (omarchy() || m_mode != "system")
+            if (omarchy())
                 return;
             apply();
             emit changed();
@@ -168,9 +169,7 @@ void Theme::setMode(const QString &mode) {
 // brightness the mode asks for or, for "system", the desktop prefers.
 void Theme::apply() {
     if (m_themeColors.isEmpty()) {
-        const bool desktopLight =
-            qGuiApp && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light;
-        m_light = m_mode == "system" ? desktopLight : m_mode == "light";
+        m_light = m_mode == "system" ? desktopLight() : m_mode == "light";
         m_colors = builtInColors(m_light);
     } else if (m_mode == "system" || (m_mode == "light") == m_themeLight) {
         m_colors = m_themeColors;
@@ -179,6 +178,16 @@ void Theme::apply() {
         m_light = m_mode == "light";
         m_colors = builtInColors(m_light);
     }
+}
+
+bool Theme::desktopLight() const {
+    if (omarchy())
+        return m_themeLight;
+    return qGuiApp && QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Light;
+}
+
+QHash<QString, QColor> Theme::desktopColors() const {
+    return omarchy() ? m_themeColors : builtInColors(desktopLight());
 }
 
 Theme::~Theme() {

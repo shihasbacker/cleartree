@@ -27,6 +27,7 @@
         <file alias="CloneAdder.qml">CloneAdder.qml</file>
         <file alias="WelcomeDialog.qml">WelcomeDialog.qml</file>
         <file alias="cleartree.svg">../share/cleartree.svg</file>
+        <file alias="omarchy/cleartree.svg.tpl">../share/omarchy/cleartree.svg.tpl</file>
         <file alias="i18n/en.json">i18n/en.json</file>
         <file alias="i18n/da.json">i18n/da.json</file>
     </qresource>

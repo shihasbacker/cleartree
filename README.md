@@ -38,6 +38,10 @@ from then on if it didn't already, and opens the new repository.
 
 `cleartree <folder>` opens that repository; otherwise it opens the last one.
 
+Under Omarchy, Cleartree adds its icon to the papercraft icon set, so Omarchy
+draws it in each theme's colors, as it does its own apps. Elsewhere the icon
+follows the desktop's light or dark look.
+
 ## Shortcuts
 
 | Keys | Action |
