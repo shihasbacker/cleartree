@@ -3,7 +3,7 @@
 **A clean, minimal git client for Linux.** Pick a repository and a branch,
 see what changed, read the diff, commit. Nothing else gets in the way.
 
-![Cleartree's changes view in five Omarchy themes: Tokyo Night, Catppuccin Latte, Gruvbox, Rosé Pine and Everforest](docs/screenshots/themes.png)
+![Cleartree's changes view in five Omarchy themes: Tokyo Night, Catppuccin Latte, Gruvbox, Rosé Pine and Everforest](docs/screenshots/omarchy-themes.png)
 
 ## Why Cleartree
 
@@ -64,16 +64,16 @@ desktop's look, and stays out of the way.
 Git is never left waiting for a password: a remote that asks for one fails
 with a note to sign in once from a terminal.
 
-![The history of a branch](docs/screenshots/history-dark.png)
+![The history of a branch](docs/screenshots/history.png)
 
 ### Light and dark
 
 On any desktop, Cleartree follows your light or dark preference, or the one
 you pick in Settings:
 
-![Cleartree in its light theme](docs/screenshots/light.png)
+![Cleartree in its light theme](docs/screenshots/changes-light.png)
 
-![Cleartree in its dark theme](docs/screenshots/dark.png)
+![Cleartree in its dark theme](docs/screenshots/changes-dark.png)
 
 ### Omarchy themes
 
