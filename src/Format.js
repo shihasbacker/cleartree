@@ -2,6 +2,10 @@
 
 var uiFamily = Qt.fontFamilies().includes("Adwaita Sans") ? "Adwaita Sans" : "sans-serif"
 
+// Match the apparent height of monospace code to the UI text at every pane width.
+var bodySize = 14
+var monoSize = 13
+
 // "5 minutes ago" for a Unix time in seconds, against now in milliseconds;
 // a date once it is a month old. Bindings pass the Omarchy language too, so
 // they say it again in the new language when it changes.

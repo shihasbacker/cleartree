@@ -77,7 +77,7 @@ ApplicationWindow {
     // Bare keys are off while a text field has the keyboard.
     readonly property bool typing: activeFocusItem !== null && activeFocusItem.hasOwnProperty("cursorPosition")
     readonly property bool popupOpen: repositories.opened || worktreeList.opened || branches.opened || newBranch.opened
-                                      || help.opened
+                                      || help.opened || repositoryMenu.visible || branchMenu.visible
 
     // What the third toolbar button does: none, fetch, publish, pull or push.
     readonly property string remoteAction: backend.remote === "" || backend.unborn ? "none"
@@ -139,8 +139,7 @@ ApplicationWindow {
             backend.selectChange(Math.max(0, Math.min(backend.changes.length - 1, backend.selectedChange + step)))
             changes.list.positionViewAtIndex(backend.selectedChange, ListView.Contain)
         } else {
-            backend.selectCommit(Math.max(0, Math.min(backend.commits.length - 1, backend.selectedCommit + step)))
-            history.list.positionViewAtIndex(backend.selectedCommit, ListView.Contain)
+            history.move(step)
         }
     }
 
@@ -162,6 +161,14 @@ ApplicationWindow {
         onActivated: win.confirmDiscard([])
     }
     Shortcut { sequence: "Ctrl+,"; onActivated: settings.opened ? settings.close() : settings.open() }
+    Shortcut {
+        sequence: "Ctrl+F"
+        enabled: !win.popupOpen && !settings.visible && !welcome.visible && !confirm.visible && backend.currentPath !== ""
+        onActivated: {
+            win.tab = 1
+            history.focusSearch()
+        }
+    }
     Shortcut { sequence: "Ctrl+1"; onActivated: win.tab = 0 }
     Shortcut { sequence: "Ctrl+2"; onActivated: win.tab = 1 }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: backend.remote !== ""; onActivated: backend.fetch() }
@@ -221,6 +228,7 @@ ApplicationWindow {
                         value: win.mainPath !== "" ? Format.base(win.mainPath)
                              : backend.scanning ? qsTr("Looking…") : qsTr("None")
                         open: repositories.opened
+                        onContextRequested: if (backend.currentPath) repositoryMenu.showFolder(backend.currentPath, repositoryButton)
                         onClicked: repositories.opened ? repositories.close() : repositories.open()
                     }
                     ToolbarButton {
@@ -233,6 +241,7 @@ ApplicationWindow {
                         caption: qsTr("Current worktree")
                         value: win.inWorktree ? backend.currentName : qsTr("Main worktree")
                         open: worktreeList.opened
+                        onContextRequested: repositoryMenu.showFolder(backend.currentPath, worktreeButton)
                         onClicked: worktreeList.opened ? worktreeList.close() : worktreeList.open()
                     }
                     ToolbarButton {
@@ -245,6 +254,7 @@ ApplicationWindow {
                         caption: qsTr("Current branch")
                         value: backend.detached ? qsTr("Detached HEAD") : backend.branch
                         open: branches.opened
+                        onContextRequested: if (backend.branch) branchMenu.popup(win.dropX(branchButton, branchMenu.width), toolbar.height + 4)
                         onClicked: branches.opened ? branches.close() : branches.open()
                     }
                     ToolbarButton {
@@ -649,11 +659,100 @@ ApplicationWindow {
         return Math.max(4, Math.min(x, win.width - width - 4))
     }
 
+    ActionMenu {
+        id: repositoryMenu
+        objectName: "repositoryActions"
+        parent: workspace
+        property string folder
+        property bool fromList: false
+        function showFolder(path, button) {
+            fromList = false
+            folder = path
+            popup(win.dropX(button, width), toolbar.height + 4)
+        }
+        function showForRow(path, rowY) {
+            fromList = true
+            folder = path
+            const edge = win.rightToLeft ? repositories.x - width - 6
+                                         : repositories.x + repositories.width + 6
+            popup(edge, Math.min(rowY, win.height - height - margins))
+        }
+        Basic.MenuItem {
+            enabled: false
+            implicitHeight: 30
+            horizontalPadding: 10
+            background: null
+            contentItem: Label {
+                textFormat: Text.PlainText
+                text: Format.base(repositoryMenu.folder)
+                elide: Text.ElideMiddle
+                color: win.muted
+                font.pixelSize: 12
+                font.weight: Font.DemiBold
+                verticalAlignment: Text.AlignVCenter
+            }
+        }
+        Basic.Action {
+            text: qsTr("Open in editor")
+            icon.name: "editor"
+            onTriggered: backend.openInEditor(repositoryMenu.folder)
+        }
+        Basic.Action {
+            text: qsTr("Open in terminal")
+            icon.name: "terminal"
+            onTriggered: backend.openInTerminal(repositoryMenu.folder)
+        }
+        Basic.Action {
+            text: qsTr("Copy repository path")
+            icon.name: "copy"
+            onTriggered: backend.copyText(repositoryMenu.folder)
+        }
+    }
+    ActionMenu {
+        id: branchMenu
+        objectName: "branchActions"
+        parent: workspace
+        Basic.Action {
+            text: qsTr("Copy branch name")
+            icon.name: "copy"
+            onTriggered: backend.copyText(backend.branch)
+        }
+    }
+    Rectangle {
+        parent: Overlay.overlay
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 24
+        width: copiedLabel.implicitWidth + 32
+        height: 36
+        radius: 10
+        color: Format.panel(theme)
+        border.color: Format.inputBorder(theme)
+        visible: copiedTimer.running
+        z: 1000
+        Label {
+            id: copiedLabel
+            textFormat: Text.PlainText
+            anchors.centerIn: parent
+            text: qsTr("Copied to clipboard")
+            font.pixelSize: 13
+            color: Format.fg(theme)
+        }
+        Timer { id: copiedTimer; interval: 1400 }
+        Connections {
+            target: backend
+            function onCopied() { copiedTimer.restart() }
+        }
+    }
+
     RepositoryPopup {
         parent: workspace
         id: repositories
         objectName: "repositories"
         mainPath: win.mainPath
+        actionsOpen: repositoryMenu.visible && repositoryMenu.fromList
+        onActionsRequested: (path, rowY) => repositoryMenu.showForRow(path, rowY)
+        onAboutToHide: if (actionsOpen) repositoryMenu.close()
         x: win.dropX(repositoryButton, width)
         y: toolbar.height + 4
         width: 440
@@ -823,7 +922,7 @@ ApplicationWindow {
         background: PopupFrame {}
 
         ColumnLayout {
-            spacing: Math.min(8, Math.max(2, Math.floor((win.height - 480) / 17)))
+            spacing: Math.min(8, Math.max(1, Math.floor((win.height - 506) / 18)))
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
@@ -834,6 +933,7 @@ ApplicationWindow {
                     { keys: "Ctrl+E", action: qsTr("Choose a worktree") },
                     { keys: "Ctrl+Shift+N", action: qsTr("New branch") },
                     { keys: "Ctrl+1 / Ctrl+2", action: qsTr("Changes / History") },
+                    { keys: "Ctrl+F", action: qsTr("Search commits") },
                     { keys: "↑ ↓", action: qsTr("Move through files or commits") },
                     { keys: "Space", action: qsTr("Tick or untick the file for the commit") },
                     { keys: "Ctrl+Enter", action: qsTr("Commit") },

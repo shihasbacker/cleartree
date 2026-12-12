@@ -1,6 +1,7 @@
 #include "backend.h"
 #include "portalfilepicker.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QEventLoopLocker>
@@ -226,6 +227,10 @@ Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject 
         m_settingsPath = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
                          + "/cleartree/settings.json";
 
+    m_saveDraft.setSingleShot(true);
+    m_saveDraft.setInterval(300);
+    connect(&m_saveDraft, &QTimer::timeout, this, &Backend::saveDraft);
+
     QFile settings(m_settingsPath);
     if (settings.open(QIODevice::ReadOnly)) {
         const QJsonObject saved = QJsonDocument::fromJson(settings.readAll()).object();
@@ -284,6 +289,10 @@ Backend::Backend(const QStringList &roots, const QString &settingsPath, QObject 
 }
 
 Backend::~Backend() {
+    if (m_saveDraft.isActive())
+        saveDraft();
+    if (m_log)
+        m_log->kill();
     // The app quits only once every git command is done (each holds the event
     // loop open), so this only waits when a test drops a Backend mid-command.
     if (m_clone) {
@@ -439,13 +448,16 @@ void Backend::publishRepositories() {
         if (m_showAll || map.value("github").toBool() || map.value("pinned").toBool())
             visible << map;
     }
-    // Added repositories that aren't on GitHub come after the GitHub ones,
-    // and the rest after those.
+    // Keep each owner's repositories together, pins first. Worktrees inherit
+    // their parent's pin, so the stable sort keeps them beside it.
     std::stable_sort(visible.begin(), visible.end(), [](const QVariant &a, const QVariant &b) {
-        auto rank = [](const QVariantMap &map) {
-            return map.value("github").toBool() ? 0 : map.value("pinned").toBool() ? 1 : 2;
-        };
-        return rank(a.toMap()) < rank(b.toMap());
+        const auto left = a.toMap(), right = b.toMap();
+        const auto owner = left.value("group").toString(), other = right.value("group").toString();
+        if (owner.isEmpty() != other.isEmpty())
+            return !owner.isEmpty();
+        if (const int order = owner.compare(other, Qt::CaseInsensitive); order != 0)
+            return order < 0;
+        return left.value("pinned").toBool() && !right.value("pinned").toBool();
     });
     m_repositories = visible;
     emit repositoriesChanged();
@@ -741,6 +753,13 @@ void Backend::openRepository(const QString &path) {
         refresh();
         return;
     }
+    ++m_historyGeneration;
+    if (m_log)
+        m_log->kill();
+    setSearching(false);
+    m_historyQuery.clear();
+    emit historyQueryChanged();
+    loadDraft({});
     m_currentPath = clean;
     ++m_statusGeneration;
     m_branch.clear();
@@ -876,6 +895,8 @@ void Backend::loadStatus() {
             fail(*statusError);
             return;
         }
+        if (m_branch != status->branch)
+            loadDraft(status->branch);
         m_branch = status->branch;
         m_upstream = status->upstream;
         m_detached = status->detached;
@@ -1145,8 +1166,27 @@ void Backend::createBranch(const QString &name) {
 
 // History ----------------------------------------------------------------
 
+void Backend::setHistoryQuery(const QString &query) {
+    if (m_historyQuery == query.trimmed())
+        return;
+    m_historyQuery = query.trimmed();
+    emit historyQueryChanged();
+    if (!m_currentPath.isEmpty())
+        loadHistory();
+}
+
+void Backend::setSearching(bool searching) {
+    if (m_searching == searching)
+        return;
+    m_searching = searching;
+    emit searchingChanged();
+}
+
 void Backend::loadHistory() {
     const int generation = ++m_historyGeneration;
+    if (m_log)
+        m_log->kill();
+    setSearching(!m_historyQuery.isEmpty() && !m_unborn);
     const QString repo = m_currentPath;
     if (m_unborn) {
         m_commits.clear();
@@ -1155,48 +1195,101 @@ void Backend::loadHistory() {
         return;
     }
     // Commits the remote doesn't have yet are marked in the list.
-    QStringList unpushedArgs{"rev-list", "--max-count=" + QString::number(historyLength)};
+    if (m_remote.isEmpty()) {
+        readHistory(generation, {});
+        return;
+    }
+    QStringList unpushedArgs{"rev-list"};
+    if (m_historyQuery.isEmpty())
+        unpushedArgs << "--max-count=" + QString::number(historyLength);
     if (!m_upstream.isEmpty())
         unpushedArgs << "@{upstream}..HEAD";
     else
         unpushedArgs << "HEAD" << "--not" << "--remotes";
-    const bool hasRemote = !m_remote.isEmpty();
-    git(repo, unpushedArgs, [this, generation, repo, hasRemote](int, const QByteArray &unpushedOut, const QByteArray &) {
+    git(repo, unpushedArgs, [this, generation, repo](int, const QByteArray &unpushedOut, const QByteArray &) {
         if (generation != m_historyGeneration || repo != m_currentPath)
             return;
         QSet<QString> unpushed;
-        if (hasRemote)
-            for (const QString &sha : QString::fromUtf8(unpushedOut).split('\n', Qt::SkipEmptyParts))
-                unpushed << sha;
-        git(repo,
-            {"log", "-n", QString::number(historyLength), "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D%x1e"},
-            [this, generation, repo, unpushed](int, const QByteArray &out, const QByteArray &) {
-                if (generation != m_historyGeneration || repo != m_currentPath)
-                    return;
-                QVariantList commits;
-                for (const QString &record : QString::fromUtf8(out).split(QChar(0x1e), Qt::SkipEmptyParts)) {
-                    const QStringList f = record.trimmed().split(QChar(0x1f));
-                    if (f.size() < 6)
-                        continue;
-                    commits << QVariantMap{{"sha", f[0]},          {"shortSha", f[1]}, {"author", f[2]},
+        for (const QString &sha : QString::fromUtf8(unpushedOut).split('\n', Qt::SkipEmptyParts))
+            unpushed << sha;
+        readHistory(generation, unpushed);
+    });
+}
+
+// Stream the branch in Git's order. The limit applies to matches, so a rare
+// term can find an older commit without loading the entire log into memory.
+void Backend::readHistory(int generation, const QSet<QString> &unpushed) {
+    auto *log = new QProcess(this);
+    m_log = log;
+    log->setWorkingDirectory(m_currentPath);
+    log->setProcessEnvironment(gitEnvironment());
+    const QString query = m_historyQuery;
+    struct Results {
+        QByteArray partial;
+        QVariantList commits;
+    };
+    auto result = std::make_shared<Results>();
+    auto read = [log, result, query, unpushed] {
+        auto &data = result->partial;
+        data += log->readAllStandardOutput();
+        int start = 0;
+        while (result->commits.size() < historyLength) {
+            const int end = data.indexOf('\0', start);
+            if (end < 0)
+                break;
+            const QString record = QString::fromUtf8(data.constData() + start, end - start);
+            start = end + 1;
+            const auto f = record.split(QChar(0x1f));
+            if (f.size() < 6)
+                continue;
+            if (!query.isEmpty() && !f[0].contains(query, Qt::CaseInsensitive)
+                && !f[2].contains(query, Qt::CaseInsensitive) && !f[4].contains(query, Qt::CaseInsensitive)
+                && !f.value(6).contains(query, Qt::CaseInsensitive))
+                continue;
+            result->commits << QVariantMap{{"sha", f[0]}, {"shortSha", f[1]}, {"author", f[2]},
                                            {"time", f[3].toLongLong()}, {"summary", f[4]}, {"refs", f[5]},
                                            {"unpushed", unpushed.contains(f[0])}};
-                }
-                // A new commit on top (one just made, pulled or switched to)
-                // is what the user wants to see; otherwise the selection stays.
-                const QString oldTop = m_commits.isEmpty() ? QString() : m_commits.constFirst().toMap().value("sha").toString();
-                const QString newTop = commits.isEmpty() ? QString() : commits.constFirst().toMap().value("sha").toString();
-                int selected = commits.isEmpty() ? -1 : 0;
-                if (oldTop == newTop)
-                    for (int i = 0; i < commits.size(); ++i)
-                        if (commits[i].toMap().value("sha").toString() == m_selectedCommitSha)
-                            selected = i;
-                m_commits = commits;
-                emit commitsChanged();
-                m_selectedCommit = -2; // so the selection below always loads
-                selectCommit(selected);
-            });
+        }
+        data.remove(0, start);
+        if (result->commits.size() == historyLength && log->state() == QProcess::Running)
+            log->kill();
+    };
+    connect(log, &QProcess::readyReadStandardOutput, this, read);
+    auto finish = [this, log, generation, result, read](int code) {
+        if (log == m_log)
+            m_log = nullptr;
+        log->deleteLater();
+        if (generation != m_historyGeneration)
+            return;
+        read();
+        setSearching(false);
+        const auto &commits = result->commits;
+        if (code && commits.size() < historyLength)
+            fail(QString::fromUtf8(log->readAllStandardError()));
+        // Follow a new tip, but preserve the selected SHA on a refresh.
+        int selected = commits.isEmpty() ? -1 : 0;
+        if (!m_commits.isEmpty() && !commits.isEmpty() &&
+            m_commits.first().toMap().value("sha") == commits.first().toMap().value("sha")) {
+            for (int i = 0; i < commits.size(); ++i)
+                if (commits[i].toMap().value("sha").toString() == m_selectedCommitSha)
+                    selected = i;
+        }
+        m_commits = commits;
+        emit commitsChanged();
+        m_selectedCommit = -2;
+        selectCommit(selected);
+    };
+    connect(log, &QProcess::finished, this, finish);
+    connect(log, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            finish(-1);
     });
+    QStringList args{"log", "-z", "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D" +
+                      (query.isEmpty() ? QString() : QString("%x1f%b"))};
+    if (query.isEmpty())
+        args << "-n" << QString::number(historyLength);
+    log->start("git", gitPrefix + args);
+    log->closeWriteChannel();
 }
 
 void Backend::selectCommit(int index) {
@@ -1516,9 +1609,99 @@ void Backend::discard(const QVariantList &changes) {
     }, tracked);
 }
 
-void Backend::copyText(const QString &text) const {
-    if (auto *clipboard = QGuiApplication::clipboard())
+void Backend::copyText(const QString &text) {
+    if (auto *clipboard = QGuiApplication::clipboard()) {
         clipboard->setText(text);
+        emit copied();
+    }
+}
+
+// Pass paths as arguments, even when a folder contains shell punctuation.
+// Omarchy's launchers know the user's choice of GUI or terminal editor.
+void Backend::openInTerminal(const QString &path) {
+    const QString dir = QFileInfo(path).absoluteFilePath();
+    if (!path.isEmpty() && QDir(dir).exists()) {
+        for (const auto &name : {"omarchy-launch-terminal", "xdg-terminal-exec"}) {
+            const QString exe = QStandardPaths::findExecutable(name);
+            if (!exe.isEmpty() && QProcess::startDetached(exe, {"--dir=" + dir}))
+                return;
+        }
+        QStringList command = QProcess::splitCommand(qEnvironmentVariable("TERMINAL"));
+        if (command.isEmpty())
+            command << "x-terminal-emulator";
+        const QString program = command.takeFirst();
+        if (QProcess::startDetached(program, command, dir))
+            return;
+    }
+    fail(tr("Could not open a terminal in this folder."));
+}
+
+void Backend::openInEditor(const QString &path) {
+    const QString dir = QFileInfo(path).absoluteFilePath();
+    if (!path.isEmpty() && QDir(dir).exists()) {
+        const QString launcher = QStandardPaths::findExecutable("omarchy-launch-editor");
+        if (!launcher.isEmpty() && QProcess::startDetached(launcher, {dir}))
+            return;
+        QStringList command = QProcess::splitCommand(qEnvironmentVariable("VISUAL", qEnvironmentVariable("EDITOR")));
+        if (command.isEmpty()) {
+            for (const auto &name : {"code", "codium", "zed", "kate", "nvim", "vim"}) {
+                if (!QStandardPaths::findExecutable(name).isEmpty()) {
+                    command << name;
+                    break;
+                }
+            }
+        }
+        if (!command.isEmpty()) {
+            const QStringList tui{"vi", "vim", "nvim", "nano", "hx", "helix", "micro"};
+            if (tui.contains(QFileInfo(command.first()).fileName()))
+                command = QStringList{"xdg-terminal-exec", "--dir=" + dir, "-e"} + command;
+            const QString program = command.takeFirst();
+            if (QProcess::startDetached(program, command << dir))
+                return;
+        }
+    }
+    fail(tr("Could not open this folder in an editor."));
+}
+
+// Drafts live outside the repository. A branch name is data, never a path.
+void Backend::loadDraft(const QString &branch) {
+    if (m_saveDraft.isActive())
+        saveDraft();
+    m_draftPath.clear();
+    m_draft.clear();
+    if (!branch.isEmpty()) {
+        const QByteArray key = QFileInfo(m_currentPath).absoluteFilePath().toUtf8() + '\0' + branch.toUtf8();
+        m_draftPath = QFileInfo(m_settingsPath).absolutePath() + "/drafts/"
+                    + QCryptographicHash::hash(key, QCryptographicHash::Sha256).toHex() + ".json";
+        QFile file(m_draftPath);
+        if (file.open(QIODevice::ReadOnly))
+            m_draft = QJsonDocument::fromJson(file.readAll()).object().toVariantMap();
+    }
+    emit draftLoaded();
+}
+
+void Backend::updateDraft(const QString &summary, const QString &description) {
+    if (m_draftPath.isEmpty())
+        return;
+    m_draft = {{"summary", summary}, {"description", description}};
+    m_saveDraft.start();
+}
+
+void Backend::saveDraft() {
+    m_saveDraft.stop();
+    if (m_draftPath.isEmpty())
+        return;
+    if (m_draft.value("summary").toString().isEmpty() && m_draft.value("description").toString().isEmpty()) {
+        if (QFile::exists(m_draftPath) && !QFile::remove(m_draftPath))
+            fail(tr("Could not remove the commit draft."));
+        return;
+    }
+    QDir().mkpath(QFileInfo(m_draftPath).absolutePath());
+    QSaveFile file(m_draftPath);
+    const auto data = QJsonDocument::fromVariant(m_draft).toJson(QJsonDocument::Compact);
+    if (!file.open(QIODevice::WriteOnly) || !file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+        || file.write(data) != data.size() || !file.commit())
+        fail(tr("Could not save the commit draft."));
 }
 
 // Actions ----------------------------------------------------------------
@@ -1549,9 +1732,11 @@ void Backend::commit(const QString &summary, const QString &description) {
     const QStringList pathspec{"--pathspec-from-file=-", "--pathspec-file-nul"};
     const bool everything = included == m_changes.size();
     const QString repo = m_currentPath;
+    const QString draftPath = m_draftPath;
+    const auto draft = m_draft;
     setBusy("commit");
     git(repo, everything ? QStringList{"add", "--all"} : QStringList{"add", "--all"} + pathspec,
-        [this, repo, message, pathspec, everything, paths](int code, const QByteArray &, const QByteArray &err) {
+        [this, repo, message, pathspec, everything, paths, draftPath, draft](int code, const QByteArray &, const QByteArray &err) {
             if (code != 0) {
                 setBusy({});
                 fail(QString::fromUtf8(err));
@@ -1559,12 +1744,22 @@ void Backend::commit(const QString &summary, const QString &description) {
                 return;
             }
             git(repo, everything ? QStringList{"commit"} + message : QStringList{"commit"} + message + pathspec,
-                [this](int code, const QByteArray &out, const QByteArray &err) {
+                [this, draftPath, draft](int code, const QByteArray &out, const QByteArray &err) {
                     setBusy({});
                     if (code != 0)
                         fail(QString::fromUtf8(err.trimmed().isEmpty() ? out : err));
-                    else
+                    else {
+                        if (draftPath == m_draftPath && draft == m_draft) {
+                            m_draft.clear();
+                            saveDraft();
+                            emit draftLoaded();
+                        } else if (draftPath != m_draftPath) {
+                            QFile file(draftPath);
+                            if (file.open(QIODevice::ReadOnly) && QJsonDocument::fromJson(file.readAll()).object().toVariantMap() == draft)
+                                file.remove();
+                        }
                         emit committed();
+                    }
                     refresh();
                 },
                 everything ? QByteArray() : paths);

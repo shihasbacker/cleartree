@@ -16,6 +16,11 @@ Popup {
     // The main repository of what is open, so it is marked even while one
     // of its worktrees is open.
     property string mainPath
+    signal actionsRequested(string path, real rowY)
+    property bool actionsOpen: false
+    // A click in the side menu is outside this popup. Let the menu handle
+    // dismissal first so the filter, scroll position and highlighted row stay put.
+    closePolicy: actionsOpen ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
     readonly property color muted: Format.muted(theme)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
@@ -60,6 +65,15 @@ Popup {
         if (index >= 0 && index < rows.length && !rows[index].header) {
             backend.openRepository(rows[index].path)
             close()
+        }
+    }
+    function setPinned(path, pinned) {
+        backend.setPinned(path, pinned)
+        // Pinning can move the row, or hide an unpinned local repository.
+        const index = rows.findIndex(entry => entry.path === path)
+        if (index >= 0) {
+            highlighted = index
+            list.positionViewAtIndex(index, ListView.Contain)
         }
     }
 
@@ -113,6 +127,10 @@ Popup {
                 readonly property bool header: modelData.header === true
                 readonly property bool open: modelData.path === backend.currentPath
                 readonly property bool family: modelData.path === root.mainPath
+                function showActions() {
+                    root.highlighted = index
+                    root.actionsRequested(modelData.path, mapToItem(root.parent, 0, 0).y)
+                }
                 width: ListView.view.width
                 height: header ? (index === 0 ? 24 : 34) : 34
                 radius: 5
@@ -161,15 +179,16 @@ Popup {
                     anchors.fill: parent
                     enabled: !row.header
                     hoverEnabled: true
-                    onEntered: root.highlighted = row.index
-                    onClicked: root.choose(row.index)
+                    onEntered: if (!root.actionsOpen) root.highlighted = row.index
+                    acceptedButtons: Qt.LeftButton | Qt.RightButton
+                    onClicked: mouse => mouse.button === Qt.RightButton ? row.showActions() : root.choose(row.index)
                 }
                 RowLayout {
                     visible: !row.header
                     anchors.fill: parent
                     anchors.leftMargin: 12
-                    anchors.rightMargin: 10
-                    spacing: 8
+                    anchors.rightMargin: 6
+                    spacing: 6
 
                     UiIcon {
                         name: "repository"
@@ -205,25 +224,25 @@ Popup {
                         ToolTip.text: qsTr("%Ln uncommitted changes", "", row.modelData.changes || 0)
                         HoverHandler { id: changesHover }
                     }
-                    // Keeps a repository that isn't on GitHub in the list.
-                    Label {
-                        textFormat: Text.PlainText
-                        objectName: "pin"
-                        visible: !row.modelData.github
-                        text: "\uf435"
-                        font.family: "JetBrainsMono Nerd Font"
-                        color: row.modelData.pinned ? theme.accent : root.muted
-                        opacity: row.modelData.pinned || pinArea.containsMouse ? 1 : 0.55
-                        ToolTip.visible: pinArea.containsMouse
-                        ToolTip.text: row.modelData.pinned ? qsTr("Remove from the list") : qsTr("Keep in the list")
-                        MouseArea {
-                            id: pinArea
-                            anchors.fill: parent
-                            anchors.margins: -6
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: backend.setPinned(row.modelData.path, !row.modelData.pinned)
-                        }
+                    IconButton {
+                        objectName: visible ? "repositoryMore" : ""
+                        visible: row.index === root.highlighted
+                        iconName: "more"
+                        text: qsTr("Repository actions")
+                        ToolTip.visible: hovered && !down && !root.actionsOpen
+                        onClicked: row.showActions()
+                    }
+                    IconButton {
+                        objectName: row.header ? "" : "pin"
+                        checkable: true
+                        checked: !!row.modelData.pinned
+                        iconName: checked ? "pinned" : "pin"
+                        opacity: checked || hovered || visualFocus || row.index === root.highlighted ? 1 : 0.75
+                        text: row.modelData.github
+                            ? (checked ? qsTr("Unpin repository") : qsTr("Pin to top of group"))
+                            : (checked ? qsTr("Remove from the list") : qsTr("Keep in the list"))
+                        ToolTip.visible: hovered && !down && !root.actionsOpen
+                        onClicked: root.setPinned(row.modelData.path, checked)
                     }
                 }
             }

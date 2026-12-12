@@ -21,7 +21,7 @@ Item {
         ShapePath {
             strokeColor: icon.name === "git" ? "transparent" : icon.color
             strokeWidth: icon.name === "git" ? -1 : icon.strokeWidth
-            fillColor: icon.name === "git" ? icon.color : "transparent"
+            fillColor: icon.name === "git" || icon.name === "pinned" ? icon.color : "transparent"
             fillRule: ShapePath.OddEvenFill
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
@@ -46,6 +46,12 @@ Item {
                     case "down": return "M12 3 V21 M5 14 L12 21 L19 14"
                     case "chevron": return "M6 9 L12 15 L18 9"
                     case "close": return "M6 6 L18 18 M18 6 L6 18"
+                    case "copy": return "M10 8 H19 Q21 8 21 10 V19 Q21 21 19 21 H10 Q8 21 8 19 V10 Q8 8 10 8 Z M4 16 Q3 16 3 14 V5 Q3 3 5 3 H14 Q16 3 16 5"
+                    case "editor": return "M8 6 L2 12 L8 18 M16 6 L22 12 L16 18 M14 4 L10 20"
+                    case "terminal": return "M4 6 L10 12 L4 18 M12 18 H21"
+                    case "more": return "M5 12 h0.5 M12 12 h0.5 M19 12 h0.5"
+                    case "pin":
+                    case "pinned": return "M14 3 L21 10 L18 11 L14.5 14.5 L14 19 L5 10 L9.5 9.5 L13 6 Z M9.5 14.5 L3 21"
                     case "check": return "M4.5 12 L9.5 17 L19.5 6.5"
                     case "minus": return "M5 12 H19"
                     default: return ""

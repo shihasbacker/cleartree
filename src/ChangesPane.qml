@@ -27,12 +27,24 @@ Item {
             backend.commit(summary.text, description.text)
     }
 
+    property bool loadingDraft: true
+    function loadDraft() {
+        loadingDraft = true
+        const draft = backend.draft()
+        summary.text = draft.summary || ""
+        description.text = draft.description || ""
+        summary.cursorPosition = 0
+        description.cursorPosition = 0
+        loadingDraft = false
+    }
+    function saveDraft() {
+        if (!loadingDraft)
+            backend.updateDraft(summary.text, description.text)
+    }
+    Component.onCompleted: loadDraft()
     Connections {
         target: backend
-        function onCommitted() {
-            summary.text = ""
-            description.text = ""
-        }
+        function onDraftLoaded() { root.loadDraft() }
     }
 
     ColumnLayout {
@@ -190,7 +202,7 @@ Item {
                         Label {
                             textFormat: Text.PlainText
                             text: stashHeader.text
-                            font.pixelSize: 14
+                            font.pixelSize: Format.bodySize
                             font.weight: Font.DemiBold
                             color: Format.fg(theme)
                         }
@@ -262,7 +274,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: stashRow.modelData.message || qsTr("Stashed changes")
                                 color: Format.fg(theme)
-                                font.pixelSize: 14
+                                font.pixelSize: Format.bodySize
                                 font.weight: stashRow.selected ? Font.DemiBold : Font.Medium
                                 elide: Text.ElideRight
                             }
@@ -322,13 +334,15 @@ Item {
                     Basic.TextField {
                         id: summary
                         objectName: "summary"
+                        readOnly: backend.branch === "" || backend.detached
+                        onTextChanged: root.saveDraft()
                         Layout.fillWidth: true
                         implicitHeight: 38
                         leftPadding: 4
                         rightPadding: 4
                         placeholderText: qsTr("Commit summary")
                         Accessible.name: qsTr("Summary (required)")
-                        font.pixelSize: 14
+                        font.pixelSize: Format.bodySize
                         font.weight: Font.DemiBold
                         color: Format.fg(theme)
                         placeholderTextColor: root.muted
@@ -338,6 +352,11 @@ Item {
                         background: null
                         onAccepted: root.commit()
                         Keys.onDownPressed: description.forceActiveFocus()
+                    }
+                    Pill {
+                        visible: !message.focused && summary.length < 50 && (summary.length > 0 || description.length > 0)
+                        text: qsTr("Draft")
+                        tone: root.muted
                     }
                     // Git's habit: a summary reads best within 72 characters.
                     Label {
@@ -360,6 +379,8 @@ Item {
                     Basic.TextArea {
                         id: description
                         objectName: "description"
+                        readOnly: backend.branch === "" || backend.detached
+                        onTextChanged: root.saveDraft()
                         placeholderText: qsTr("Description")
                         wrapMode: TextEdit.Wrap
                         font.pixelSize: 13

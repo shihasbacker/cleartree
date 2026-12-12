@@ -1,4 +1,6 @@
+#include <QClipboard>
 #include <QDir>
+#include <QScopeGuard>
 #include <QFile>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -503,6 +505,141 @@ private slots:
         // Added repositories are remembered.
         Backend again({root.path()}, root.filePath("settings.json"));
         QTRY_COMPARE(names(again.repositories()), (QStringList{"hub", "local"}));
+    }
+
+    void githubPinsStayWithinOwnerGroups() {
+        QTemporaryDir root;
+        const QString settings = root.filePath("settings.json");
+        for (const QString name : {"alpha", "beta", "gamma"}) {
+            const QString owner = name == "alpha" ? "acme" : "studio";
+            git(makeRepository(root.filePath(name)), {"remote", "add", "origin",
+                "git@github.com:" + owner + "/" + name + ".git"});
+        }
+        const QString gamma = root.filePath("gamma");
+        git(gamma, {"worktree", "add", "-q", "-b", "side", root.filePath("gamma-side")});
+        const QStringList original{"alpha", "beta", "gamma", "gamma-side"};
+        const QStringList pinned{"alpha", "gamma", "gamma-side", "beta"};
+        {
+            Backend backend({root.path()}, settings);
+            QTRY_COMPARE(names(backend.repositories()), original);
+            backend.setPinned(gamma, true);
+            QCOMPARE(names(backend.repositories()), pinned);
+        }
+        Backend again({root.path()}, settings);
+        QTRY_COMPARE(names(again.repositories()), pinned);
+        again.setPinned(gamma, false);
+        QCOMPARE(names(again.repositories()), original);
+        QCOMPARE(again.hiddenCount(), 0);
+    }
+
+    void searchesBranchHistory() {
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        const QString first = QString::fromUtf8(git(repo, {"rev-parse", "HEAD"})).trimmed();
+        git(repo, {"commit", "--allow-empty", "-qm", "Update UI", "-m", "Add [branch] actions"});
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.commits().size(), 2);
+        backend.setHistoryQuery("  [BRANCH]  ");
+        QTRY_COMPARE(names(backend.commits(), "summary"), QStringList{"Update UI"});
+        backend.setHistoryQuery("test");
+        QTRY_COMPARE(backend.commits().size(), 2);
+        backend.setHistoryQuery("no such commit");
+        QTRY_VERIFY(!backend.searching());
+        QCOMPARE(backend.selectedCommit(), -1);
+        QVERIFY(backend.commitInfo().isEmpty());
+        backend.setHistoryQuery("update");
+        backend.setHistoryQuery(first.left(12));
+        QTRY_COMPARE(names(backend.commits(), "sha"), QStringList{first});
+        QTRY_COMPARE(backend.commitInfo().value("sha").toString(), first);
+        backend.setHistoryQuery("");
+        QTRY_COMPARE(backend.commits().size(), 2);
+    }
+
+    void historyLimitAppliesToMatches() {
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        QProcess importer;
+        importer.setWorkingDirectory(repo);
+        importer.start("git", {"fast-import", "--quiet"});
+        QVERIFY(importer.waitForStarted());
+        for (int i = 0; i < 501; ++i) {
+            importer.write("commit refs/heads/main\ncommitter Test <test@example.com> 1700000000 +0000\ndata 6\nRecent\n");
+            if (!i)
+                importer.write("from refs/heads/main^0\n");
+            importer.write("\n");
+        }
+        importer.closeWriteChannel();
+        QVERIFY(importer.waitForFinished());
+        QCOMPARE(importer.exitCode(), 0);
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.commits().size(), 500);
+        QVERIFY(!names(backend.commits(), "summary").contains("First"));
+        backend.setHistoryQuery("first");
+        QTRY_COMPARE(names(backend.commits(), "summary"), QStringList{"First"});
+        backend.setHistoryQuery("recent");
+        QTRY_COMPARE(backend.commits().size(), 500);
+        QVERIFY(backend.error().isEmpty());
+    }
+
+    void draftsSurviveBranchAndRepositorySwitches() {
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        const QString other = makeRepository(root.filePath("second"));
+        const QString settings = root.filePath("settings.json");
+        git(repo, {"branch", "feature/one"});
+        {
+            Backend backend({root.path()}, settings);
+            QTRY_COMPARE(backend.branch(), QString("main"));
+            QCOMPARE(backend.currentPath(), repo);
+            backend.updateDraft("Initial draft", "line 1\nline 2");
+            backend.switchBranch("feature/one", false);
+            QTRY_COMPARE(backend.branch(), QString("feature/one"));
+            QVERIFY(backend.draft().isEmpty());
+            backend.updateDraft("Another draft", "");
+            backend.switchBranch("main", false);
+            QTRY_COMPARE(backend.branch(), QString("main"));
+            QCOMPARE(backend.draft().value("description").toString(), QString("line 1\nline 2"));
+            backend.openRepository(other);
+            QTRY_COMPARE(backend.branch(), QString("main"));
+            QVERIFY(backend.draft().isEmpty());
+            backend.updateDraft("Second repo", "");
+        }
+        Backend backend({root.path()}, settings);
+        QTRY_COMPARE(backend.draft().value("summary").toString(), QString("Second repo"));
+        backend.openRepository(repo);
+        QTRY_COMPARE(backend.draft().value("summary").toString(), QString("Initial draft"));
+        backend.switchBranch("feature/one", false);
+        QTRY_COMPARE(backend.draft().value("summary").toString(), QString("Another draft"));
+        backend.updateDraft("", "");
+        backend.switchBranch("main", false);
+        QTRY_COMPARE(backend.branch(), QString("main"));
+        backend.switchBranch("feature/one", false);
+        QTRY_COMPARE(backend.branch(), QString("feature/one"));
+        QVERIFY(backend.draft().isEmpty());
+    }
+
+    void desktopLaunchersReceiveOneLiteralFolder() {
+        QTemporaryDir root;
+        const auto folder = root.filePath("a folder & $name");
+        QVERIFY(QDir().mkpath(folder));
+        const auto previous = qgetenv("PATH");
+        const auto reset = qScopeGuard([&] { qputenv("PATH", previous); });
+        for (const auto &name : {"editor", "terminal"}) {
+            const QString script = root.filePath(QString("omarchy-launch-") + name);
+            QVERIFY(write(script, "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" > \"$0.out\"\n"));
+            QVERIFY(QFile::setPermissions(script, QFile::ReadOwner | QFile::ExeOwner));
+        }
+        qputenv("PATH", root.path().toUtf8() + ":" + previous);
+        Backend backend({}, root.filePath("settings.json"));
+        backend.openInEditor(folder);
+        backend.openInTerminal(folder);
+        for (const auto &name : {"editor", "terminal"}) {
+            QFile output(root.filePath(QString("omarchy-launch-") + name + ".out"));
+            QTRY_VERIFY(output.size() > 0);
+            QVERIFY(output.open(QIODevice::ReadOnly));
+            QCOMPARE(output.readAll(), "1\n" + (QString(name) == "terminal" ? QByteArray("--dir=") : QByteArray())
+                                       + folder.toUtf8() + "\n");
+        }
     }
 
     void commitsOnlyTheTickedFiles() {
@@ -1241,6 +1378,7 @@ private slots:
         QTest::keyClick(window, Qt::Key_Return, Qt::ControlModifier);
         QTRY_COMPARE(backend.changes().size(), 0);
         QTRY_COMPARE(summary->property("text").toString(), QString());
+        QVERIFY(backend.draft().isEmpty());
         QTRY_VERIFY(item(window->contentItem(), "noChanges")->property("visible").toBool());
         window->contentItem()->forceActiveFocus();
 
@@ -1348,6 +1486,16 @@ private slots:
         auto *history = item(window->contentItem(), "historyList");
         QTRY_COMPARE(history->property("count").toInt(), 2);
         QTRY_COMPARE(item(window->contentItem(), "commitSummary")->property("text").toString(), QString("Greet again"));
+        QTest::keyClick(window, Qt::Key_F, Qt::ControlModifier);
+        auto *search = item(window->contentItem(), "historySearch");
+        QTRY_VERIFY(search->hasActiveFocus());
+        for (const char c : QByteArray("first"))
+            QTest::keyClick(window, c);
+        QTRY_COMPARE(history->property("count").toInt(), 1);
+        QTRY_COMPARE(backend.commitInfo().value("summary").toString(), QString("First"));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_COMPARE(history->property("count").toInt(), 2);
+        QTRY_COMPARE(backend.commitInfo().value("summary").toString(), QString("Greet again"));
         auto *commitFiles = item(window->contentItem(), "commitFiles");
         QVERIFY(commitFiles);
         QTRY_VERIFY(commitFiles->width() > 0);
@@ -1361,6 +1509,21 @@ private slots:
         // for the diff. Growing it restores the user's widths.
         auto *commitDiff = item(window->contentItem(), "commitDiff");
         QVERIFY(commitDiff);
+        auto *copyPath = item(commitDiff, "filePathsButton");
+        QVERIFY(copyPath);
+        QTRY_VERIFY(copyPath->isVisible());
+        for (bool full : {false, true}) {
+            QTest::mouseClick(window, Qt::LeftButton, {}, copyPath->mapToScene(QPointF(14, 14)).toPoint());
+            auto *paths = commitDiff->findChild<QObject *>("diffPaths");
+            QVERIFY(paths);
+            QTRY_VERIFY(paths->property("opened").toBool());
+            QTest::keyClick(window, Qt::Key_Down);
+            if (full)
+                QTest::keyClick(window, Qt::Key_Down);
+            QTest::keyClick(window, Qt::Key_Return);
+            QTRY_COMPARE(QGuiApplication::clipboard()->text(), full ? repo + "/readme.md" : QString("readme.md"));
+            QTRY_VERIFY(!paths->property("visible").toBool());
+        }
         const QSize wide = window->size();
         window->resize(900, 520);
         QVERIFY(QQuickTest::qWaitForPolish(window));
@@ -1394,6 +1557,15 @@ private slots:
                               target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
         };
         auto *branchButton = item(window->contentItem(), "branchButton");
+        QTest::mouseClick(window, Qt::RightButton, {}, branchButton->mapToScene(QPointF(30, 30)).toPoint());
+        auto *branchMenu = window->findChild<QObject *>("branchActions");
+        QTRY_VERIFY(branchMenu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Down);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), backend.branch());
+        QTRY_VERIFY(!branchMenu->property("visible").toBool());
+        QVERIFY(!branches->property("visible").toBool());
+
         // The background stays at its hover tint as the list opens. Sample
         // above the icon while the button switches to its open state.
         const auto openFromHover = [&](QQuickItem *target, QObject *popup) {
@@ -1467,6 +1639,52 @@ private slots:
         QCOMPARE(listed, QStringList{"project"});
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!repositoryList->property("visible").toBool());
+
+        // The row menu targets the filtered result without switching to it
+        // or dismissing the repository list, even for a click outside the list.
+        const QString other = makeRepository(dir.filePath("repos/another"));
+        git(other, {"remote", "add", "origin", "git@github.com:acme/another.git"});
+        backend.rescan();
+        QTRY_VERIFY(names(backend.repositories()).contains("another"));
+        QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
+        QTRY_VERIFY(repositories->property("opened").toBool());
+        auto *picker = repositories->property("contentItem").value<QQuickItem *>();
+        auto *filter = item(picker, "repositoryFilter");
+        QTRY_VERIFY(filter->hasActiveFocus());
+        for (const char c : QByteArray("another"))
+            QTest::keyClick(window, c);
+        QTRY_COMPARE(repositories->property("rows").toList().size(), 2);
+        for (bool pinned : {true, false}) {
+            QTRY_VERIFY(item(picker, "pin") && item(picker, "pin")->isVisible());
+            clickCenter(item(picker, "pin"));
+            QTRY_COMPARE(repositories->property("rows").toList().last().toMap().value("pinned").toBool(), pinned);
+            QVERIFY(repositories->property("opened").toBool());
+            QCOMPARE(backend.currentPath(), repo);
+        }
+        QTRY_VERIFY(item(picker, "repositoryMore") && item(picker, "repositoryMore")->isVisible());
+        auto *menu = window->findChild<QObject *>("repositoryActions");
+        QVERIFY(menu);
+        clickCenter(item(picker, "repositoryMore"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QCOMPARE(menu->property("folder").toString(), other);
+        QVERIFY(repositories->property("opened").toBool());
+        auto *actions = menu->property("contentItem").value<QQuickItem *>();
+        QVERIFY(actions->mapToScene({}).x() >= picker->mapToScene(QPointF(picker->width(), 0)).x());
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          actions->mapToScene(QPointF(50, actions->height() - 17)).toPoint());
+        QTRY_COMPARE(QGuiApplication::clipboard()->text(), other);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(repositories->property("opened").toBool());
+        QCOMPARE(backend.currentPath(), repo);
+        QCOMPARE(filter->property("text").toString(), QString("another"));
+        clickCenter(item(picker, "repositoryMore"));
+        QTRY_VERIFY(menu->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!menu->property("visible").toBool());
+        QVERIFY(repositories->property("opened").toBool());
+        QTRY_VERIFY(filter->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!repositories->property("visible").toBool());
 
         auto *help = window->findChild<QObject *>("help");
         QTest::keyClick(window, Qt::Key_F1);

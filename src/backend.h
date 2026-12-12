@@ -66,6 +66,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString diffNote READ diffNote NOTIFY diffChanged)
 
     // The History tab.
+    Q_PROPERTY(QString historyQuery READ historyQuery WRITE setHistoryQuery NOTIFY historyQueryChanged)
+    Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
     Q_PROPERTY(QVariantList commits READ commits NOTIFY commitsChanged)
     Q_PROPERTY(int selectedCommit READ selectedCommit NOTIFY selectedCommitChanged)
     Q_PROPERTY(QVariantMap commitInfo READ commitInfo NOTIFY commitInfoChanged)
@@ -121,6 +123,9 @@ public:
     int selectedChange() const { return m_selectedChange; }
     QVariantList diff() const { return m_diff; }
     QString diffNote() const { return m_diffNote; }
+    QString historyQuery() const { return m_historyQuery; }
+    void setHistoryQuery(const QString &query);
+    bool searching() const { return m_searching; }
     QVariantList commits() const { return m_commits; }
     int selectedCommit() const { return m_selectedCommit; }
     QVariantMap commitInfo() const { return m_commitInfo; }
@@ -170,7 +175,7 @@ public:
     // The folder name git would give a clone of url: "repo" for
     // git@github.com:owner/repo.git; empty when there is none.
     Q_INVOKABLE static QString repositoryName(const QString &url);
-    // Keeps a repository that isn't on GitHub in the list, or stops keeping it.
+    // Pins a GitHub repository within its owner group or keeps a local one listed.
     Q_INVOKABLE void setPinned(const QString &path, bool pinned);
     Q_INVOKABLE void openRepository(const QString &path);
     Q_INVOKABLE void refresh();
@@ -199,7 +204,11 @@ public:
     // puts back the committed version, so nothing is lost for good.
     Q_INVOKABLE void discardChange(int index);
     Q_INVOKABLE void discardAll();
-    Q_INVOKABLE void copyText(const QString &text) const;
+    Q_INVOKABLE void copyText(const QString &text);
+    Q_INVOKABLE void openInEditor(const QString &path);
+    Q_INVOKABLE void openInTerminal(const QString &path);
+    Q_INVOKABLE QVariantMap draft() const { return m_draft; }
+    Q_INVOKABLE void updateDraft(const QString &summary, const QString &description);
 
     // How discarded files reach the Trash; tests use a folder of their own.
     using Trash = std::function<bool(const QString &path)>;
@@ -242,13 +251,17 @@ signals:
     void changesChanged();
     void selectedChangeChanged();
     void diffChanged();
+    void historyQueryChanged();
+    void searchingChanged();
+    void copied();
+    void draftLoaded();
     void commitsChanged();
     void selectedCommitChanged();
     void commitInfoChanged();
     void commitDiffChanged();
     void busyChanged();
     void errorChanged();
-    // A commit went in, so the window can clear the message it was written in.
+    // A commit went in.
     void committed();
     void stashesChanged();
     void selectedStashChanged();
@@ -267,6 +280,10 @@ private:
     void loadStatus();
     void loadBranches();
     void loadHistory();
+    void setSearching(bool searching);
+    void readHistory(int generation, const QSet<QString> &unpushed);
+    void loadDraft(const QString &branch);
+    void saveDraft();
     void loadDiff();
     void loadCommit();
     void loadCommitDiff();
@@ -317,6 +334,12 @@ private:
     QString m_selectedChangePath;
     QVariantList m_diff;
     QString m_diffNote;
+    QString m_historyQuery;
+    bool m_searching = false;
+    QProcess *m_log = nullptr;
+    QString m_draftPath;
+    QVariantMap m_draft;
+    QTimer m_saveDraft;
     QVariantList m_commits;
     int m_selectedCommit = -1;
     QString m_selectedCommitSha;

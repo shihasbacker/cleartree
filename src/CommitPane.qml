@@ -27,6 +27,7 @@ Item {
             backend.selectCommitFile(index)
     }
 
+    PathMenu { id: filePaths }
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -68,7 +69,7 @@ Item {
                     maximumLineCount: 5
                     elide: Text.ElideRight
                     color: Format.mix(theme.background, theme.foreground, 0.80)
-                    font.pixelSize: 14
+                    font.pixelSize: Format.bodySize
                     lineHeight: 1.35
                 }
                 RowLayout {
@@ -235,6 +236,10 @@ Item {
                     status: modelData.status
                     selected: index === root.selectedFile
                     onClicked: root.selectFile(index)
+                    onContextRequested: {
+                        const pos = mapToItem(root, 18, height)
+                        filePaths.showPath(path, pos.x, pos.y)
+                    }
                 }
             }
             DiffView {

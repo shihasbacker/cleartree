@@ -15,6 +15,7 @@ Item {
     property int ahead: 0
     property int behind: 0
     signal clicked()
+    signal contextRequested()
 
     implicitHeight: 62
 
@@ -89,14 +90,17 @@ Item {
         id: area
         anchors.fill: parent
         hoverEnabled: true
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         cursorShape: root.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
         // Pressing outside an open list closes it before this press arrives,
         // so a click on the button of an open list would open it again.
         // Remember the list was open, and let that click only close it.
         property bool wasOpen: false
         onPressed: wasOpen = root.open || Date.now() - root.closedAt < 300
-        onClicked: {
-            if (!wasOpen || root.open)
+        onClicked: mouse => {
+            if (mouse.button === Qt.RightButton)
+                root.contextRequested()
+            else if (!wasOpen || root.open)
                 root.clicked()
             wasOpen = false
         }

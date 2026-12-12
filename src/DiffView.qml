@@ -42,6 +42,10 @@ Item {
     readonly property color subtle: Format.subtle(theme)
     readonly property color line: Format.border(theme)
 
+    PathMenu {
+        id: filePaths
+        objectName: "diffPaths"
+    }
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
@@ -53,6 +57,11 @@ Item {
             visible: root.path !== ""
             color: Format.panel(theme)
 
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.RightButton
+                onClicked: mouse => filePaths.showPath(root.path, mouse.x, mouse.y)
+            }
             RowLayout {
                 anchors.fill: parent
                 anchors.leftMargin: 14
@@ -70,7 +79,7 @@ Item {
                     elide: Text.ElideMiddle
                     color: Format.fg(theme)
                     font.family: "monospace"
-                    font.pixelSize: 13
+                    font.pixelSize: Format.monoSize
                 }
                 FilePath {
                     Layout.fillWidth: true
@@ -79,13 +88,23 @@ Item {
                     emphasized: true
                     monospace: true
                 }
+                IconButton {
+                    objectName: "filePathsButton"
+                    ToolTip.visible: hovered && !down && !filePaths.visible
+                    iconName: "copy"
+                    text: qsTr("Copy path")
+                    onClicked: {
+                        const pos = mapToItem(root, width, height)
+                        filePaths.showPath(root.path, pos.x - filePaths.width, pos.y + 4)
+                    }
+                }
                 Label {
                     textFormat: Text.PlainText
                     visible: root.added > 0
                     text: "+" + root.added
                     color: root.addedColor
                     font.family: "monospace"
-                    font.pixelSize: 13
+                    font.pixelSize: Format.monoSize
                     font.bold: true
                 }
                 Label {
@@ -94,7 +113,7 @@ Item {
                     text: "−" + root.removed
                     color: root.removedColor
                     font.family: "monospace"
-                    font.pixelSize: 13
+                    font.pixelSize: Format.monoSize
                     font.bold: true
                 }
                 Row {
@@ -253,12 +272,12 @@ Item {
                     textFormat: Text.PlainText
                     anchors.left: gutter.right
                     width: 24
-                    topPadding: 3
+                    anchors.baseline: content.baseline
                     horizontalAlignment: Text.AlignHCenter
                     text: diffRow.isDel ? "−" : diffRow.isAdd ? "+" : ""
                     color: diffRow.isAdd ? root.addedColor : diffRow.isDel ? root.removedColor : root.subtle
                     font.family: "monospace"
-                    font.pixelSize: 14
+                    font.pixelSize: Format.monoSize
                     font.bold: diffRow.isAdd || diffRow.isDel
                 }
                 TextEdit {
@@ -278,7 +297,7 @@ Item {
                          : diffRow.kind === "\\" ? root.muted
                          : Format.fg(theme)
                     font.family: "monospace"
-                    font.pixelSize: diffRow.isHunk || root.width < 500 ? 13 : 14
+                    font.pixelSize: Format.monoSize
 
                     DiffHighlighter {
                         target: diffRow.modelData.spans ? content.textDocument : null

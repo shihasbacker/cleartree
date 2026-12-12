@@ -142,7 +142,7 @@ Popup {
                     visible: row.modelData.header !== true
                     anchors.fill: parent
                     anchors.leftMargin: 10
-                    anchors.rightMargin: 10
+                    anchors.rightMargin: copyBranch.visible ? 36 : 10
                     spacing: 8
                     Label {
                         textFormat: Text.PlainText
@@ -162,10 +162,22 @@ Popup {
                     }
                     Pill {
                         visible: (row.modelData.worktree || "") !== ""
-                        Layout.maximumWidth: 220
+                        Layout.maximumWidth: 150
                         text: qsTr("in worktree %1").arg(String(row.modelData.worktree || "").split("/").pop())
                         tone: root.muted
                     }
+                }
+                IconButton {
+                    id: copyBranch
+                    objectName: "copyBranch"
+                    z: 1
+                    anchors.right: parent.right
+                    anchors.rightMargin: 4
+                    anchors.verticalCenter: parent.verticalCenter
+                    visible: !row.modelData.header && row.index === root.highlighted
+                    text: qsTr("Copy branch name")
+                    iconName: "copy"
+                    onClicked: backend.copyText(row.modelData.name)
                 }
                 MouseArea {
                     anchors.fill: parent

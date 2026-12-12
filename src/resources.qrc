@@ -1,5 +1,8 @@
 <RCC>
     <qresource prefix="/">
+        <file alias="IconButton.qml">IconButton.qml</file>
+        <file alias="ActionMenu.qml">ActionMenu.qml</file>
+        <file alias="PathMenu.qml">PathMenu.qml</file>
         <file alias="Main.qml">Main.qml</file>
         <file alias="Format.js">Format.js</file>
         <file alias="ToolbarButton.qml">ToolbarButton.qml</file>

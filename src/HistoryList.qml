@@ -12,10 +12,92 @@ Item {
     property double now: Date.now()
     readonly property color muted: Format.muted(theme)
 
+    function focusSearch() {
+        search.forceActiveFocus()
+        search.selectAll()
+    }
+    function move(step) {
+        backend.selectCommit(Math.max(0, Math.min(commits.count - 1, backend.selectedCommit + step)))
+        if (backend.selectedCommit >= 0)
+            commits.positionViewAtIndex(backend.selectedCommit, ListView.Contain)
+    }
+    InputField {
+        id: search
+        objectName: "historySearch"
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 10
+        iconName: "search"
+        placeholderText: qsTr("Search commits")
+        Accessible.name: placeholderText
+        rightPadding: clearSearch.visible ? 36 : 10
+        onTextChanged: {
+            if (text === "") {
+                debounce.stop()
+                backend.historyQuery = ""
+            } else {
+                debounce.restart()
+            }
+        }
+        Keys.onDownPressed: root.move(1)
+        Keys.onUpPressed: root.move(-1)
+        Keys.onEscapePressed: {
+            if (text !== "")
+                clear()
+            else
+                commits.forceActiveFocus()
+        }
+        onAccepted: commits.forceActiveFocus()
+        IconButton {
+            id: clearSearch
+            objectName: "clearHistorySearch"
+            anchors.right: parent.right
+            anchors.rightMargin: 4
+            anchors.verticalCenter: parent.verticalCenter
+            visible: search.text !== ""
+            iconName: "close"
+            text: qsTr("Clear search")
+            onClicked: {
+                search.clear()
+                search.forceActiveFocus()
+            }
+        }
+        Timer {
+            id: debounce
+            interval: 180
+            onTriggered: backend.historyQuery = search.text
+        }
+    }
+    Connections {
+        target: backend
+        function onCurrentChanged() { search.clear() }
+    }
+    Label {
+        id: results
+        objectName: "historyResults"
+        textFormat: Text.PlainText
+        anchors.top: search.bottom
+        anchors.left: search.left
+        anchors.leftMargin: 4
+        visible: search.text.trim() !== ""
+        height: visible ? 26 : 0
+        verticalAlignment: Text.AlignVCenter
+        text: debounce.running || backend.searching ? qsTr("Searching…")
+            : commits.count === 500 ? qsTr("Showing the latest 500 matches")
+            : qsTr("%Ln matching commits", "", commits.count)
+        font.pixelSize: 12
+        color: root.muted
+    }
+
     ListView {
         id: commits
         objectName: "historyList"
-        anchors.fill: parent
+        anchors.top: results.bottom
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.topMargin: 6
         clip: true
         model: backend.commits
         currentIndex: backend.selectedCommit
@@ -71,7 +153,7 @@ Item {
                         Layout.fillWidth: true
                         text: row.modelData.summary
                         elide: Text.ElideRight
-                        font.pixelSize: 14
+                        font.pixelSize: Format.bodySize
                         font.weight: row.selected ? Font.DemiBold : Font.Medium
                         color: row.selected ? Format.fg(theme) : theme.foreground
                     }
@@ -120,7 +202,8 @@ Item {
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
             visible: commits.count === 0
-            text: backend.unborn ? qsTr("No commits yet") : ""
+            text: backend.unborn ? qsTr("No commits yet")
+                : backend.historyQuery !== "" && !backend.searching ? qsTr("No matching commits") : ""
             color: root.muted
         }
     }

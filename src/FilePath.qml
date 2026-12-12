@@ -48,7 +48,7 @@ Item {
         text: root.path.substring(root.slash + 1)
         color: root.emphasized ? Format.fg(theme) : theme.foreground
         font.family: root.monospace ? "monospace" : Format.uiFamily
-        font.pixelSize: root.monospace ? 13 : 14
+        font.pixelSize: root.monospace ? Format.monoSize : Format.bodySize
         font.weight: root.emphasized ? Font.DemiBold : Font.Normal
         elide: Text.ElideMiddle
     }

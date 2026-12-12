@@ -33,8 +33,11 @@ desktop's look, and stays out of the way.
   takes it. Write a summary and a description, and commit only what is
   ticked. Right-click a file, or use ⋯ for all of them, to stash or discard.
   Discarded files go to the Trash first, so they can be brought back.
-- **History:** the branch's commits, newest first, the ones not pushed yet
-  marked; pick one to see its message, its files and their diffs.
+  Cleartree remembers unfinished messages locally for each branch and
+  worktree, even after you quit. A successful commit clears its draft.
+- **History:** pick a commit to see its message, files and diffs. Press
+  Ctrl+F to search the branch by message, author or commit ID. Cleartree
+  shows the newest 500 matches. Escape clears the search.
 - **Stashes:** listed above the commit box; pick one to see its files and
   diffs, then restore it or delete it.
 - **Branches:** switch, create, or check out a remote branch. A branch already
@@ -46,6 +49,13 @@ desktop's look, and stays out of the way.
 - **Repositories:** Cleartree finds the repositories in the folders you
   choose, groups the ones on GitHub by owner, and marks the ones with
   uncommitted changes (●), commits to push (↑) or commits to pull (↓).
+  Pin a GitHub repository to move it to the top of its owner's group.
+  Pin a local repository to keep it visible when you choose Show fewer.
+  Right-click the repository or worktree in the toolbar to open its folder
+  in your editor or terminal. Use ⋯ in the repository list for another folder.
+- **Copy names and paths:** right-click the current branch or use the copy
+  button in the branch list. Right-click a file or use the copy button in
+  the diff header to copy a relative or full path.
 - **Clone from URL:** paste an HTTPS or SSH URL, choose a folder, and
   Cleartree clones it and opens it.
 - **Keyboard first:** everything above has a shortcut (see below).
@@ -128,6 +138,7 @@ repositories, in Settings (the gear in the top right, or Ctrl+,).
 | Ctrl+Shift+N | New branch |
 | Ctrl+E | Choose a worktree |
 | Ctrl+1 / Ctrl+2 | Changes / History |
+| Ctrl+F | Search commit history |
 | ↑ ↓ | Move through files or commits |
 | Space | Tick or untick the file for the commit |
 | Ctrl+Enter | Commit |
