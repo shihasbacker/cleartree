@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Layouts
 import "Format.js" as Format
 
@@ -83,20 +82,11 @@ Item {
                         implicitHeight: 20
                         name: root.info.author || ""
                     }
-                    Rectangle {
+                    UiIcon {
                         visible: root.stash
-                        implicitWidth: 20
-                        implicitHeight: 20
-                        radius: 10
-                        color: Format.tint(theme.accent, 0.16)
-                        Label {
-                            textFormat: Text.PlainText
-                            anchors.centerIn: parent
-                            text: "\uf187"
-                            font.family: "JetBrainsMono Nerd Font"
-                            font.pixelSize: 10
-                            color: theme.accent
-                        }
+                        name: "branch"
+                        size: 16
+                        color: theme.accent
                     }
                     Label {
                         textFormat: Text.PlainText
@@ -170,43 +160,38 @@ Item {
                     }
                 }
                 // A stash is brought back or thrown away from here.
-                RowLayout {
+                GridLayout {
                     visible: root.stash
+                    Layout.fillWidth: true
                     Layout.topMargin: 4
-                    spacing: 8
-                    Button {
-                        id: restoreButton
-                        objectName: "restoreStash"
-                        highlighted: true
-                        enabled: backend.busy === ""
-                        focusPolicy: Qt.NoFocus
-                        text: qsTr("Restore")
-                        Material.roundedScale: theme.radius
-                        Material.elevation: 0
-                        onClicked: root.restoreRequested()
-                        contentItem: Label {
-                            textFormat: Text.PlainText
-                            text: restoreButton.text
-                            font.pixelSize: 14
-                            font.bold: true
-                            color: theme.accentForeground
-                            horizontalAlignment: Text.AlignHCenter
-                            verticalAlignment: Text.AlignVCenter
+                    columns: root.width < 430 ? 1 : 2
+                    columnSpacing: 14
+                    rowSpacing: 8
+                    RowLayout {
+                        spacing: 8
+                        ActionButton {
+                            objectName: "restoreStash"
+                            primary: true
+                            iconName: "restore"
+                            cornerRadius: 8
+                            enabled: backend.busy === ""
+                            text: qsTr("Restore")
+                            onClicked: root.restoreRequested()
                         }
-                    }
-                    Button {
-                        objectName: "dropStash"
-                        flat: true
-                        enabled: backend.busy === ""
-                        focusPolicy: Qt.NoFocus
-                        text: qsTr("Delete")
-                        Material.roundedScale: theme.radius
-                        onClicked: root.dropRequested()
+                        ActionButton {
+                            objectName: "dropStash"
+                            destructive: true
+                            iconName: "trash"
+                            cornerRadius: 8
+                            enabled: backend.busy === ""
+                            text: qsTr("Delete")
+                            onClicked: root.dropRequested()
+                        }
                     }
                     Label {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
-                        text: qsTr("Restoring brings these changes back into your files and removes the stash.")
+                        text: qsTr("Restore applies these changes and removes the stash.")
                         color: root.muted
                         font.pixelSize: 13
                         wrapMode: Text.Wrap

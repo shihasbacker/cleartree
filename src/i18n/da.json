@@ -149,7 +149,7 @@
   "Repository URL, like https://github.com/owner/repo.git": "Repository-URL, fx https://github.com/owner/repo.git",
   "Repository folders": "Mapper med repositories",
   "Restore": "Gendan",
-  "Restoring brings these changes back into your files and removes the stash.": "Gendannelse lægger ændringerne tilbage i dine filer og fjerner stashen.",
+  "Restore applies these changes and removes the stash.": "Gendan anvender ændringerne og fjerner stashen.",
   "SSH didn't accept your key for this remote. Check ~/.ssh/config, or connect once from a terminal to trust the host.": "SSH godtog ikke din nøgle til dette remote. Tjek ~/.ssh/config, eller forbind én gang fra en terminal for at stole på værten.",
   "Settings": "Indstillinger",
   "Show %Ln more": {
@@ -163,6 +163,7 @@
   "Stash changes": "Stash ændringer",
   "Stash or discard every change": "Stash eller kassér alle ændringer",
   "Stashed changes": "Stashede ændringer",
+  "Stashes": "Stashes",
   "Summary (required)": "Resumé (påkrævet)",
   "Switch to a branch to commit": "Skift til en gren for at committe",
   "System": "System",

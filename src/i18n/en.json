@@ -149,7 +149,7 @@
   "Repository URL, like https://github.com/owner/repo.git": "Repository URL, like https://github.com/owner/repo.git",
   "Repository folders": "Repository folders",
   "Restore": "Restore",
-  "Restoring brings these changes back into your files and removes the stash.": "Restoring brings these changes back into your files and removes the stash.",
+  "Restore applies these changes and removes the stash.": "Restore applies these changes and removes the stash.",
   "SSH didn't accept your key for this remote. Check ~/.ssh/config, or connect once from a terminal to trust the host.": "SSH didn't accept your key for this remote. Check ~/.ssh/config, or connect once from a terminal to trust the host.",
   "Settings": "Settings",
   "Show %Ln more": {
@@ -163,6 +163,7 @@
   "Stash changes": "Stash changes",
   "Stash or discard every change": "Stash or discard every change",
   "Stashed changes": "Stashed changes",
+  "Stashes": "Stashes",
   "Summary (required)": "Summary (required)",
   "Switch to a branch to commit": "Switch to a branch to commit",
   "System": "System",

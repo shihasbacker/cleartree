@@ -1264,8 +1264,21 @@ private slots:
         QVERIFY(QQuickTest::qWaitForPolish(window));
         QTest::mouseClick(window, Qt::LeftButton, {}, stashList->mapToScene(QPointF(stashList->width() / 2, 20)).toPoint());
         QTRY_VERIFY(stashPane->isVisible());
+        // Canceling Delete keeps this stash selected and available to restore.
+        auto *confirm = window->findChild<QObject *>("confirm");
+        auto *drop = item(stashPane, "dropStash");
         auto *restore = item(stashPane, "restoreStash");
+        QVERIFY(confirm && drop && restore);
+        QTRY_VERIFY(drop->isVisible());
         QTRY_VERIFY(restore->isVisible());
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTest::mouseClick(window, Qt::LeftButton, {}, drop->mapToScene(QPointF(drop->width() / 2, drop->height() / 2)).toPoint());
+        QTRY_VERIFY(confirm->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QCOMPARE(backend.selectedStash(), 0);
+        QCOMPARE(backend.stashes().size(), 1);
+
         QVERIFY(QQuickTest::qWaitForPolish(window));
         QTest::mouseClick(window, Qt::LeftButton, {}, restore->mapToScene(QPointF(restore->width() / 2, restore->height() / 2)).toPoint());
         QTRY_COMPARE(backend.changes().size(), 1);
@@ -1273,7 +1286,6 @@ private slots:
         QTRY_VERIFY(!stashPane->isVisible());
 
         // Discarding asks first: Escape keeps the change, Discard sends it to the Trash.
-        auto *confirm = window->findChild<QObject *>("confirm");
         QTest::keyClick(window, Qt::Key_Backspace, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(confirm->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);

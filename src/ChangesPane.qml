@@ -144,92 +144,97 @@ Item {
             id: stashSection
             objectName: "stashSection"
             Layout.fillWidth: true
-            Layout.preferredHeight: stashColumn.implicitHeight
+            Layout.leftMargin: 12
+            Layout.rightMargin: 12
+            Layout.topMargin: 8
+            Layout.preferredHeight: stashColumn.implicitHeight + 10
             visible: backend.stashes.length > 0
-            color: theme.background
+            radius: 12
+            color: message.color
+            border.color: root.line
             property bool expanded: true
 
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: root.line
-            }
             ColumnLayout {
                 id: stashColumn
-                anchors.left: parent.left
-                anchors.right: parent.right
-                spacing: 0
+                anchors.fill: parent
+                anchors.margins: 5
+                spacing: 2
 
-                Item {
+                Basic.AbstractButton {
+                    id: stashHeader
                     objectName: "stashHeader"
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 34
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 14
-                        anchors.rightMargin: 12
+                    implicitHeight: 32
+                    horizontalPadding: 9
+                    hoverEnabled: true
+                    text: qsTr("Stashes")
+                    Accessible.expandable: true
+                    Accessible.expanded: stashSection.expanded
+                    onClicked: {
+                        stashSection.expanded = !stashSection.expanded
+                        if (!stashSection.expanded)
+                            backend.selectStash(-1)
+                    }
+                    background: Rectangle {
+                        radius: 8
+                        color: stashHeader.hovered ? Format.hover(theme) : "transparent"
+                    }
+                    contentItem: RowLayout {
                         spacing: 8
-                        Label {
-                            textFormat: Text.PlainText
-                            text: "\uf187"
-                            font.family: "JetBrainsMono Nerd Font"
-                            color: root.muted
+                        UiIcon {
+                            name: "archive"
+                            size: 17
+                            color: theme.accent
                         }
                         Label {
                             textFormat: Text.PlainText
-                            Layout.fillWidth: true
-                            text: qsTr("Stashed changes")
+                            text: stashHeader.text
                             font.pixelSize: 14
-                            font.bold: true
-                            elide: Text.ElideRight
+                            font.weight: Font.DemiBold
+                            color: Format.fg(theme)
                         }
                         Pill {
                             text: backend.stashes.length
                             tone: root.muted
                         }
-                        Label {
-                            textFormat: Text.PlainText
-                            text: stashSection.expanded ? "▾" : "▸"
-                            color: root.muted
-                        }
-                    }
-                    MouseArea {
-                        anchors.fill: parent
-                        cursorShape: Qt.PointingHandCursor
-                        onClicked: {
-                            stashSection.expanded = !stashSection.expanded
-                            // Folded away, a stash no longer holds the right side.
-                            if (!stashSection.expanded)
-                                backend.selectStash(-1)
+                        Item { Layout.fillWidth: true }
+                        UiIcon {
+                            name: "chevron"
+                            size: 16
+                            rotation: stashSection.expanded ? 0 : -90
+                            color: stashHeader.hovered ? theme.accent : root.muted
+                            Behavior on rotation { NumberAnimation { duration: 120 } }
                         }
                     }
                 }
                 ListView {
                     id: stashList
                     objectName: "stashList"
+                    readonly property int rowHeight: 48
+                    // Leave space for the file list when the window is short or the message grows.
+                    readonly property int rows: Math.max(1, Math.floor((root.height - message.implicitHeight - 160) / rowHeight))
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(count, 3) * 44
+                    Layout.preferredHeight: Math.min(count, rows, 3) * rowHeight
                     visible: stashSection.expanded
                     clip: true
                     model: backend.stashes
                     boundsBehavior: Flickable.StopAtBounds
                     ScrollBar.vertical: ScrollBar {}
 
-                    delegate: Rectangle {
+                    delegate: Item {
                         id: stashRow
                         required property var modelData
                         required property int index
                         readonly property bool selected: index === backend.selectedStash
                         width: ListView.view.width
-                        height: 44
-                        color: selected ? Format.selected(theme)
-                             : stashArea.containsMouse ? Format.hover(theme)
-                             : "transparent"
+                        height: stashList.rowHeight
                         Rectangle {
-                            visible: stashRow.selected
-                            width: 3
-                            height: parent.height
-                            color: theme.accent
+                            anchors.fill: parent
+                            anchors.topMargin: 1
+                            anchors.bottomMargin: 1
+                            radius: 8
+                            color: stashRow.selected ? Format.selected(theme)
+                                 : stashArea.containsMouse ? Format.hover(theme) : "transparent"
                         }
                         MouseArea {
                             id: stashArea
@@ -245,29 +250,44 @@ Item {
                             }
                         }
                         ColumnLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 38
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.leftMargin: 10
                             anchors.rightMargin: 12
-                            spacing: 1
-                            Item { Layout.fillHeight: true }
+                            spacing: 2
                             Label {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: stashRow.modelData.message || qsTr("Stashed changes")
+                                color: Format.fg(theme)
                                 font.pixelSize: 14
-                                font.bold: stashRow.selected
+                                font.weight: stashRow.selected ? Font.DemiBold : Font.Medium
                                 elide: Text.ElideRight
                             }
-                            Label {
-                                textFormat: Text.PlainText
+                            RowLayout {
                                 Layout.fillWidth: true
-                                text: qsTr("%1 · %2").arg(stashRow.modelData.branch)
-                                                     .arg(Format.relative(stashRow.modelData.time, root.now, translator.language))
-                                font.pixelSize: 12
-                                color: root.muted
-                                elide: Text.ElideRight
+                                spacing: 5
+                                UiIcon {
+                                    name: "branch"
+                                    size: 13
+                                    color: stashRow.selected ? theme.accent : root.muted
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    textFormat: Text.PlainText
+                                    text: stashRow.modelData.branch
+                                    font.pixelSize: 12
+                                    color: root.muted
+                                    elide: Text.ElideMiddle
+                                }
+                                Label {
+                                    textFormat: Text.PlainText
+                                    text: Format.relative(stashRow.modelData.time, root.now, translator.language)
+                                    font.pixelSize: 12
+                                    color: root.muted
+                                }
                             }
-                            Item { Layout.fillHeight: true }
                         }
                     }
                 }
