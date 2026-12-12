@@ -35,6 +35,7 @@ Item {
                     case "light": return "M16.5 12 A4.5 4.5 0 1 1 7.5 12 A4.5 4.5 0 1 1 16.5 12 M12 2 V4 M12 20 V22 M2 12 H4 M20 12 H22 M5 5 L6.5 6.5 M17.5 17.5 L19 19 M5 19 L6.5 17.5 M17.5 6.5 L19 5"
                     case "dark": return "M20.8 14.2 A9 9 0 1 1 9.8 3.2 A8.5 8.5 0 0 0 20.8 14.2 Z"
                     case "repository": return "M4 18 V5 Q4 2.5 6.5 2.5 H20 V21 H16 M20 15.5 H6.5 A2.75 2.75 0 0 0 6.5 21 M9 15.5 V22 L11.5 20 L14 22 V15.5"
+                    case "commit": return "M2 12 H7 M17 12 H22 M17 12 A5 5 0 1 1 7 12 A5 5 0 1 1 17 12"
                     case "branch": return "M6 3 V15 M6 15 C6 10 18 15 18 8 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 M21 5 A3 3 0 1 1 15 5 A3 3 0 1 1 21 5"
                     case "refresh": return "M3 4 V10 H9 M3 10 A9.3 9.3 0 0 1 20 7 M21 20 V14 H15 M21 14 A9.3 9.3 0 0 1 4 17"
                     case "up": return "M12 21 V3 M5 10 L12 3 L19 10"

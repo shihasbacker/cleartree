@@ -274,181 +274,142 @@ Item {
             }
         }
 
-        // The commit box: the message as one box, and the button beneath.
+        // The message and its destination stay together as the sidebar resizes.
         Rectangle {
+            id: message
+            objectName: "commitMessage"
+            readonly property bool focused: summary.activeFocus || description.activeFocus
+            readonly property bool compact: root.width < 300
             Layout.fillWidth: true
-            Layout.preferredHeight: commitBox.implicitHeight + 24
-            color: Format.panel(theme)
-
-            Rectangle {
-                width: parent.width
-                height: 1
-                color: root.line
-            }
+            Layout.margins: 12
+            implicitHeight: commitBox.implicitHeight + 16
+            radius: 12
+            color: theme.light ? Format.inputBg(theme) : Format.mix(theme.background, theme.foreground, 0.045)
+            border.color: focused ? Format.tint(theme.accent, 0.75) : Format.border(theme)
+            Behavior on border.color { ColorAnimation { duration: 110 } }
 
             ColumnLayout {
                 id: commitBox
                 anchors.fill: parent
-                anchors.margins: 12
-                spacing: 10
+                anchors.margins: 10
+                anchors.topMargin: 6
+                spacing: 0
 
-                // Summary and description share one box, as one message.
-                Rectangle {
-                    id: message
-                    objectName: "commitMessage"
-                    readonly property bool focused: summary.activeFocus || description.activeFocus
+                RowLayout {
                     Layout.fillWidth: true
-                    implicitHeight: messageColumn.implicitHeight + 2
-                    radius: Math.min(8, theme.radius)
-                    color: Format.inputBg(theme)
-                    border.width: 1
-                    border.color: focused ? theme.accent : Format.inputBorder(theme)
-                    Behavior on border.color { ColorAnimation { duration: 110 } }
-
-                    ColumnLayout {
-                        id: messageColumn
-                        anchors.left: parent.left
-                        anchors.right: parent.right
-                        anchors.top: parent.top
-                        anchors.margins: 1
-                        spacing: 0
-
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-                            Basic.TextField {
-                                id: summary
-                                objectName: "summary"
-                                Layout.fillWidth: true
-                                implicitHeight: 40
-                                leftPadding: 11
-                                rightPadding: 6
-                                placeholderText: qsTr("Summary (required)")
-                                font.pixelSize: 14
-                                font.weight: summary.length > 0 ? Font.DemiBold : Font.Normal
-                                color: Format.fg(theme)
-                                placeholderTextColor: Format.subtle(theme)
-                                selectionColor: theme.accent
-                                selectedTextColor: theme.accentForeground
-                                verticalAlignment: TextInput.AlignVCenter
-                                background: null
-                                onAccepted: root.commit()
-                                Keys.onDownPressed: description.forceActiveFocus()
-                            }
-                            // Git's habit: a summary reads best within 72 characters.
-                            Label {
-                                textFormat: Text.PlainText
-                                objectName: "summaryCount"
-                                Layout.rightMargin: 11
-                                visible: summary.length >= 50
-                                text: 72 - summary.length
-                                font.pixelSize: 12
-                                font.bold: summary.length > 72
-                                color: summary.length > 72 ? (theme.colors.red || "#f7768e") : Format.subtle(theme)
-                            }
-                        }
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.leftMargin: 11
-                            Layout.rightMargin: 11
-                            implicitHeight: 1
-                            color: message.focused ? Format.tint(theme.accent, 0.25) : Format.borderSubtle(theme)
-                        }
-                        // Grows with what is written, then scrolls.
-                        ScrollView {
-                            id: descriptionScroll
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Math.min(160, Math.max(66, description.implicitHeight))
-                            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-                            Basic.TextArea {
-                                id: description
-                                objectName: "description"
-                                placeholderText: qsTr("Description")
-                                wrapMode: TextEdit.Wrap
-                                font.pixelSize: 14
-                                leftPadding: 11
-                                rightPadding: 11
-                                topPadding: 9
-                                bottomPadding: 9
-                                color: Format.fg(theme)
-                                placeholderTextColor: Format.subtle(theme)
-                                selectionColor: theme.accent
-                                selectedTextColor: theme.accentForeground
-                                background: null
-                                Keys.onUpPressed: event => {
-                                    if (cursorPosition === 0 || positionToRectangle(cursorPosition).y < 1)
-                                        summary.forceActiveFocus()
-                                    else
-                                        event.accepted = false
-                                }
-                            }
+                    spacing: 0
+                    Basic.TextField {
+                        id: summary
+                        objectName: "summary"
+                        Layout.fillWidth: true
+                        implicitHeight: 38
+                        leftPadding: 4
+                        rightPadding: 4
+                        placeholderText: qsTr("Commit summary")
+                        Accessible.name: qsTr("Summary (required)")
+                        font.pixelSize: 14
+                        font.weight: Font.DemiBold
+                        color: Format.fg(theme)
+                        placeholderTextColor: root.muted
+                        selectionColor: theme.accent
+                        selectedTextColor: theme.accentForeground
+                        verticalAlignment: TextInput.AlignVCenter
+                        background: null
+                        onAccepted: root.commit()
+                        Keys.onDownPressed: description.forceActiveFocus()
+                    }
+                    // Git's habit: a summary reads best within 72 characters.
+                    Label {
+                        textFormat: Text.PlainText
+                        objectName: "summaryCount"
+                        Layout.rightMargin: 4
+                        visible: summary.length >= 50
+                        text: 72 - summary.length
+                        font.pixelSize: 12
+                        font.bold: summary.length > 72
+                        color: summary.length > 72 ? (theme.colors.red || "#f7768e") : Format.subtle(theme)
+                    }
+                }
+                // Grows with what is written, then scrolls.
+                ScrollView {
+                    id: descriptionScroll
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(160, Math.max(48, description.implicitHeight))
+                    ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                    Basic.TextArea {
+                        id: description
+                        objectName: "description"
+                        placeholderText: qsTr("Description")
+                        wrapMode: TextEdit.Wrap
+                        font.pixelSize: 13
+                        leftPadding: 4
+                        rightPadding: 4
+                        topPadding: 0
+                        bottomPadding: 6
+                        color: Format.fg(theme)
+                        placeholderTextColor: Format.subtle(theme)
+                        selectionColor: theme.accent
+                        selectedTextColor: theme.accentForeground
+                        background: null
+                        Keys.onUpPressed: event => {
+                            if (cursorPosition === 0 || positionToRectangle(cursorPosition).y < 1)
+                                summary.forceActiveFocus()
+                            else
+                                event.accepted = false
                         }
                     }
                 }
 
-                Button {
+                Basic.AbstractButton {
                     id: commitButton
                     objectName: "commitButton"
+                    readonly property bool partial: backend.includedCount > 0 && backend.includedCount < backend.changes.length
+                    Layout.topMargin: 6
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 38
-                    topInset: 0
-                    bottomInset: 0
-                    highlighted: true
                     enabled: root.canCommit
                     focusPolicy: Qt.NoFocus
                     hoverEnabled: true
-                    Material.roundedScale: theme.radius
-                    Material.elevation: 0
+                    implicitHeight: 34
+                    horizontalPadding: message.compact ? 9 : 13
                     text: backend.busy === "commit" ? qsTr("Committing…")
                         : backend.detached ? qsTr("Switch to a branch to commit")
-                        : backend.includedCount > 0 && backend.includedCount < backend.changes.length
-                          ? qsTr("Commit %Ln files to %1", "", backend.includedCount).arg(backend.branch)
-                        : qsTr("Commit to %1").arg(backend.branch)
+                        : backend.branch ? qsTr("Commit to %1").arg(backend.branch) : qsTr("Commit")
+                    Accessible.name: partial && enabled
+                        ? qsTr("Commit %Ln files to %1", "", backend.includedCount).arg(backend.branch)
+                        : text
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 400
+                    ToolTip.text: Accessible.name + "  ·  Ctrl+Enter"
                     onClicked: root.commit()
+
                     background: Rectangle {
-                        radius: Math.min(8, theme.radius)
-                        color: !commitButton.enabled ? Format.tint(theme.accent, 0.06)
+                        radius: 8
+                        color: !commitButton.enabled ? Format.tint(theme.accent, theme.light ? 0.09 : 0.12)
                              : commitButton.down ? Qt.darker(theme.accent, 1.12)
-                             : commitButton.hovered ? Qt.lighter(theme.accent, 1.08)
+                             : commitButton.hovered ? Qt.lighter(theme.accent, 1.06)
                              : theme.accent
-                        border.width: commitButton.enabled ? 0 : 1
-                        border.color: Format.border(theme)
                     }
                     contentItem: Item {
                         id: commitLabel
-                        readonly property color color: commitButton.enabled ? theme.accentForeground : Format.subtle(theme)
-                        Row {
+                        readonly property color color: commitButton.enabled ? theme.accentForeground : root.muted
+                        RowLayout {
                             anchors.centerIn: parent
-                            spacing: 7
-                            Label {
-                                textFormat: Text.PlainText
-                                anchors.verticalCenter: parent.verticalCenter
-                                text: ""
-                                font.family: "JetBrainsMono Nerd Font"
-                                font.pixelSize: 14
+                            width: Math.min(implicitWidth, parent.width)
+                            spacing: 6
+                            UiIcon {
+                                name: "commit"
+                                size: 17
                                 color: commitLabel.color
                             }
                             Label {
+                                Layout.fillWidth: true
                                 textFormat: Text.PlainText
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: Math.min(implicitWidth, commitButton.availableWidth - 2 * (keyHint.visible ? keyHint.width + 8 : 0) - 24)
                                 text: commitButton.text
-                                font.pixelSize: 14
+                                font.pixelSize: message.compact ? 13 : 14
                                 font.weight: Font.DemiBold
                                 color: commitLabel.color
                                 elide: Text.ElideMiddle
                             }
-                        }
-                        // Ctrl+Enter commits from anywhere on this tab.
-                        Label {
-                            id: keyHint
-                            textFormat: Text.PlainText
-                            anchors.right: parent.right
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: commitButton.enabled && commitButton.availableWidth > 250
-                            text: "Ctrl ↵"
-                            font.pixelSize: 12
-                            color: Format.tint(theme.accentForeground, 0.7)
                         }
                     }
                 }

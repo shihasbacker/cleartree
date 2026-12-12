@@ -1168,8 +1168,20 @@ private slots:
         QTRY_COMPARE(changes->property("count").toInt(), 1);
         QTRY_VERIFY(item(window->contentItem(), "diffLines")->property("count").toInt() > 0);
 
-        // Space unticks the file, and the commit button waits for a summary.
+        // The button names the target branch directly.
         auto *button = item(window->contentItem(), "commitButton");
+        QVERIFY(button);
+        QTRY_COMPARE(button->property("text").toString(), QString("Commit to %1").arg(backend.branch()));
+        auto *message = item(window->contentItem(), "commitMessage");
+        QVERIFY(message);
+        const auto checkButtonInsets = [&] {
+            QVERIFY(QQuickTest::qWaitForPolish(window));
+            QCOMPARE(button->mapToItem(message, QPointF()).x(), 10.0);
+            QCOMPARE(message->width() - button->mapToItem(message, QPointF(button->width(), 0)).x(), 10.0);
+        };
+        checkButtonInsets();
+
+        // Space unticks the file, and the commit button waits for a summary.
         QVERIFY(!button->property("enabled").toBool());
         QTest::keyClick(window, Qt::Key_Space);
         QCOMPARE(backend.includedCount(), 0);
@@ -1207,6 +1219,7 @@ private slots:
         const qreal leftWidth = leftPane->width();
         drag(leftPane, -5, 60);
         QTRY_COMPARE(leftPane->width(), leftWidth + 60);
+        checkButtonInsets();
         drag(leftPane, 6, -30);
         QTRY_COMPARE(leftPane->width(), leftWidth + 30);
         auto *repositoryButton = item(window->contentItem(), "repositoryButton");

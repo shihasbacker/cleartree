@@ -58,6 +58,7 @@
     "one": "Commit %Ln fil til %1",
     "other": "Commit %Ln filer til %1"
   },
+  "Commit summary": "Commitresumé",
   "Commit to %1": "Commit til %1",
   "Committing…": "Committer…",
   "Copy commit SHA": "Kopiér commit-SHA",
