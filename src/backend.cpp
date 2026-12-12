@@ -1779,24 +1779,35 @@ void Backend::pull() {
 }
 
 void Backend::push() {
-    if (m_upstream.isEmpty() && !m_remote.isEmpty())
-        action("push", {"push", "--set-upstream", "--", m_remote, "HEAD"});
-    else
-        action("push", {"push"});
+    const bool publishing = m_upstream.isEmpty() && !m_remote.isEmpty();
+    QStringList args{"push"};
+    if (publishing)
+        args << "--set-upstream" << "--" << m_remote << "HEAD";
+    // The user can switch repositories while Git waits for a remote.
+    action("push", args, {}, {}, [this, publishing, branch = m_branch, remote = m_remote](QString details) {
+        static const QRegularExpression credentials(R"((https?://)[^/\s]+@)", QRegularExpression::CaseInsensitiveOption);
+        details.replace(credentials, "\\1");
+        emit pushFailed(publishing, branch, remote, details.trimmed());
+    });
 }
 
 void Backend::action(const QString &name, const QStringList &args, std::function<void()> after,
-                     const QByteArray &input) {
+                     const QByteArray &input, std::function<void(const QString &)> onError) {
     if (!m_busy.isEmpty() || m_currentPath.isEmpty())
         return;
     setBusy(name);
     git(m_currentPath, args,
-        [this, after](int code, const QByteArray &out, const QByteArray &err) {
+        [this, after, onError](int code, const QByteArray &out, const QByteArray &err) {
             setBusy({});
-            if (code != 0)
-                fail(QString::fromUtf8(err.trimmed().isEmpty() ? out : err));
-            else if (after)
+            if (code != 0) {
+                const auto message = QString::fromUtf8(err.trimmed().isEmpty() ? out : err);
+                if (onError)
+                    onError(message);
+                else
+                    fail(message);
+            } else if (after) {
                 after();
+            }
             refresh();
         },
         input);

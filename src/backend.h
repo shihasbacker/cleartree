@@ -261,6 +261,7 @@ signals:
     void commitDiffChanged();
     void busyChanged();
     void errorChanged();
+    void pushFailed(bool publishing, const QString &branch, const QString &remote, const QString &details);
     // A commit went in.
     void committed();
     void stashesChanged();
@@ -274,7 +275,7 @@ private:
     // Runs a command that changes the repository, one at a time, reports its
     // failure in the window, and refreshes everything afterwards.
     void action(const QString &name, const QStringList &args, std::function<void()> after = {},
-                const QByteArray &input = {});
+                const QByteArray &input = {}, std::function<void(const QString &)> onError = {});
     void fail(const QString &message);
     void setBusy(const QString &busy);
     void loadStatus();

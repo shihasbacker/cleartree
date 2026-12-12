@@ -94,7 +94,27 @@ ApplicationWindow {
         else if (remoteAction === "pull")
             backend.pull()
         else if (remoteAction === "push" || remoteAction === "publish")
-            backend.push()
+            confirmPush()
+    }
+
+    // Ctrl+P always requests a push, even when the toolbar offers Fetch or Pull.
+    readonly property bool canPush: !pushError.visible && backend.busy === "" && backend.remote !== ""
+                                    && backend.branch !== "" && !backend.detached && !backend.unborn
+    function confirmPush() {
+        if (!canPush || confirm.visible)
+            return
+        const publish = backend.upstream === ""
+        confirm.pushTarget = { path: backend.currentPath, branch: backend.branch, remote: backend.remote,
+                               upstream: backend.upstream, ahead: backend.ahead }
+        confirm.title = publish ? qsTr("Publish branch?") : qsTr("Push commits?")
+        confirm.message = publish
+            ? qsTr("Publish “%1” to “%2” and track the remote branch.").arg(backend.branch).arg(backend.remote)
+            : backend.ahead > 0
+                ? qsTr("“%1” is %Ln commits ahead of “%2”.", "", backend.ahead).arg(backend.branch).arg(backend.upstream)
+                : qsTr("“%1” tracks “%2”.").arg(backend.branch).arg(backend.upstream)
+        confirm.acceptText = publish ? qsTr("Publish branch") : qsTr("Push")
+        confirm.action = () => backend.push()
+        confirm.open()
     }
 
     // Git's own error, and what to do about the common ones.
@@ -114,6 +134,8 @@ ApplicationWindow {
 
     // Indexes into backend.changes to discard; empty means all of them.
     function confirmDiscard(indexes) {
+        if (confirm.visible)
+            return
         const change = indexes.length === 1 ? backend.changes[indexes[0]] : null
         confirm.title = change ? qsTr("Discard changes?") : qsTr("Discard all changes?")
         confirm.message = change
@@ -124,6 +146,8 @@ ApplicationWindow {
         confirm.open()
     }
     function confirmDrop(index) {
+        if (confirm.visible)
+            return
         const stash = backend.stashes[index]
         if (!stash)
             return
@@ -173,7 +197,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+2"; onActivated: win.tab = 1 }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: backend.remote !== ""; onActivated: backend.fetch() }
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: backend.upstream !== ""; onActivated: backend.pull() }
-    Shortcut { sequence: "Ctrl+P"; enabled: backend.remote !== "" && !backend.unborn; onActivated: backend.push() }
+    Shortcut { sequence: "Ctrl+P"; enabled: win.canPush && !confirm.visible; onActivated: win.confirmPush() }
     Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; enabled: win.tab === 0; onActivated: changes.commit() }
     Shortcut { sequence: "F5"; onActivated: backend.refresh() }
     Shortcut { sequence: "Shift+F5"; onActivated: backend.rescan() }
@@ -865,6 +889,23 @@ ApplicationWindow {
         function onRootsChanged() { win.welcomeIfNeeded() }
     }
 
+    component DialogAction: Button {
+        id: button
+        property bool outlined: true
+        flat: true
+        Material.foreground: outlined ? theme.accent : (theme.colors.red || theme.accent)
+        Material.roundedScale: outlined ? 8 : theme.radius
+        Rectangle {
+            visible: button.outlined
+            anchors.centerIn: parent
+            width: parent.width
+            height: 36
+            radius: 8
+            color: Format.tint(theme.accent, button.down ? 0.16 : button.hovered ? 0.09 : 0.035)
+            border.color: Format.tint(theme.accent, button.hovered || button.visualFocus ? 1 : 0.65)
+        }
+    }
+
     // Asks before something that can't simply be undone. Escape says no.
     Dialog {
         id: confirm
@@ -872,6 +913,13 @@ ApplicationWindow {
         property string message
         property string acceptText
         property var action: null
+        // A refresh while the dialog is open can change the branch or destination.
+        property var pushTarget: null
+        readonly property bool stalePush: pushTarget !== null && (backend.detached || backend.unborn
+            || backend.currentPath !== pushTarget.path || backend.branch !== pushTarget.branch
+            || backend.remote !== pushTarget.remote || backend.upstream !== pushTarget.upstream
+            || backend.ahead !== pushTarget.ahead)
+        onStalePushChanged: if (stalePush && visible) reject()
         anchors.centerIn: Overlay.overlay
         width: Math.min(460, win.width - 48)
         modal: true
@@ -879,8 +927,12 @@ ApplicationWindow {
         focus: true
         Material.roundedScale: theme.radius
         background: PopupFrame {}
-        onAccepted: if (action) action()
-        onClosed: action = null
+        onOpened: if (pushTarget) cancelButton.forceActiveFocus()
+        onAccepted: if (action && !stalePush) action()
+        onClosed: {
+            action = null
+            pushTarget = null
+        }
 
         Label {
             textFormat: Text.PlainText
@@ -893,20 +945,107 @@ ApplicationWindow {
         footer: DialogButtonBox {
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
+            horizontalPadding: confirm.pushTarget ? confirm.leftPadding : 8
+            bottomPadding: confirm.pushTarget ? 12 : 0
             background: null
             Button {
+                id: cancelButton
+                objectName: "confirmCancel"
                 text: qsTr("Cancel")
                 flat: true
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
                 Material.roundedScale: theme.radius
             }
-            Button {
+            DialogAction {
                 objectName: "confirmAccept"
                 text: confirm.acceptText
-                flat: true
-                Material.foreground: theme.colors.red || theme.accent
+                enabled: !confirm.pushTarget || (win.canPush && !confirm.stalePush)
+                outlined: confirm.pushTarget !== null
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-                Material.roundedScale: theme.radius
+            }
+        }
+    }
+
+    Dialog {
+        id: pushError
+        objectName: "pushError"
+        property string details
+        property string destination
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(480, win.width - 48)
+        modal: true
+        Overlay.modal: Rectangle { color: Format.scrim(theme) }
+        focus: true
+        Material.roundedScale: theme.radius
+        background: PopupFrame {}
+        onOpened: dismissError.forceActiveFocus()
+        onClosed: details = ""
+        Connections {
+            target: backend
+            function onPushFailed(publishing, branch, remote, details) {
+                pushError.title = publishing ? qsTr("Publish failed") : qsTr("Push failed")
+                pushError.destination = branch + "  →  " + remote
+                pushError.details = details || qsTr("Git exited without an error message.")
+                pushError.open()
+            }
+        }
+        ColumnLayout {
+            width: pushError.availableWidth
+            spacing: 12
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: pushError.destination
+                color: Format.fg(theme)
+                font.weight: Font.DemiBold
+                wrapMode: Text.Wrap
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                visible: text !== ""
+                text: win.hint(pushError.details)
+                color: win.muted
+                wrapMode: Text.Wrap
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(output.implicitHeight, win.height * 0.35)
+                ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+                clip: true
+                background: Rectangle {
+                    color: Format.inputBg(theme)
+                    radius: 8
+                    border.color: Format.inputBorder(theme)
+                }
+                Basic.TextArea {
+                    id: output
+                    objectName: "pushErrorOutput"
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    text: pushError.details
+                    font.family: "monospace"
+                    font.pixelSize: Format.monoSize
+                    padding: 12
+                    color: Format.fg(theme)
+                    background: null
+                }
+            }
+        }
+        footer: DialogButtonBox {
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            horizontalPadding: pushError.leftPadding
+            bottomPadding: 12
+            background: null
+            DialogAction {
+                id: dismissError
+                text: qsTr("Dismiss")
+                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
             }
         }
     }

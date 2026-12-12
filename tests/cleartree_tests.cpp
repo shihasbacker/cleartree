@@ -1305,6 +1305,126 @@ private slots:
         QVERIFY2(problems.isEmpty(), qPrintable(problems.join('\n')));
     }
 
+    void confirmsPublishAndPush() {
+        QTemporaryDir dir;
+        const QString repo = makeRepository(dir.filePath("repos/project"));
+        const QString remote = dir.filePath("origin.git");
+        git(dir.path(), {"init", "-q", "--bare", "-b", "main", remote});
+        git(repo, {"remote", "add", "origin", remote});
+        Translator translator(dir.filePath("language"));
+        QCoreApplication::installTranslator(&translator);
+        Theme theme(dir.path());
+        Backend backend({dir.filePath("repos")}, dir.filePath("settings.json"));
+        QQmlApplicationEngine engine;
+        engine.rootContext()->setContextProperty("translator", &translator);
+        engine.rootContext()->setContextProperty("theme", &theme);
+        engine.rootContext()->setContextProperty("backend", &backend);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        window->requestActivate();
+        QVERIFY(QTest::qWaitForWindowActive(window));
+        QTRY_COMPARE(backend.remote(), QString("origin"));
+        auto *dialog = window->findChild<QObject *>("confirm");
+        QVERIFY(dialog);
+        auto *footer = dialog->property("footer").value<QQuickItem *>();
+        auto click = [&](QQuickItem *button) {
+            QVERIFY(button && button->isVisible());
+            QVERIFY(QQuickTest::qWaitForPolish(window));
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
+        };
+        auto *toolbar = item(window->contentItem(), "remoteButton");
+        auto *suggestion = item(window->contentItem(), "suggestion");
+        auto *cancel = item(footer, "confirmCancel");
+        auto *accept = item(footer, "confirmAccept");
+        QVERIFY(toolbar && suggestion && cancel && accept);
+        const auto remoteHead = [&] { return git(remote, {"for-each-ref", "--format=%(objectname)", "refs/heads/main"}); };
+        QSignalSpy actions(&backend, &Backend::busyChanged);
+
+        click(toolbar);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("title").toString(), QString("Publish branch?"));
+        QVERIFY(dialog->property("message").toString().contains("main"));
+        QVERIFY(dialog->property("message").toString().contains("origin"));
+        QVERIFY(cancel->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(actions.isEmpty());
+        QVERIFY(remoteHead().isEmpty());
+
+        // A fast rejection can arrive while the confirmation is still closing.
+        auto *failure = window->findChild<QObject *>("pushError");
+        QVERIFY(failure);
+        const QString hook = remote + "/hooks/pre-receive";
+        QVERIFY(QDir().mkpath(remote + "/hooks"));
+        git(remote, {"config", "core.hooksPath", remote + "/hooks"});
+        const auto rejectPush = [&](const QString &title) {
+            QVERIFY(write(hook, "#!/bin/sh\necho 'Branch policy rejected https://test:secret@example.org/repo' >&2\nexit 1\n"));
+            QVERIFY(QFile::setPermissions(hook, QFile::ReadOwner | QFile::ExeOwner));
+            click(toolbar);
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            click(accept);
+            QTRY_VERIFY(failure->property("opened").toBool());
+            QTRY_VERIFY(!dialog->property("visible").toBool());
+            QCOMPARE(failure->property("title").toString(), title);
+            const QString details = failure->property("details").toString();
+            QVERIFY(details.contains("Branch policy rejected https://example.org/repo"));
+            QVERIFY(!details.contains("secret"));
+            QVERIFY(!item(window->contentItem(), "errorBar")->isVisible());
+            QVERIFY(backend.error().isEmpty());
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(!failure->property("visible").toBool());
+            QVERIFY(QFile::remove(hook));
+        };
+        rejectPush("Publish failed");
+        QVERIFY(remoteHead().isEmpty());
+        QVERIFY(backend.upstream().isEmpty());
+        actions.clear();
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(actions.isEmpty());
+        click(accept);
+        QTRY_COMPARE(backend.upstream(), QString("origin/main"));
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        const QByteArray first = git(repo, {"rev-parse", "HEAD"});
+        QCOMPARE(remoteHead(), first);
+
+        git(repo, {"commit", "--allow-empty", "-qm", "Second"});
+        backend.refresh();
+        QTRY_COMPARE(backend.ahead(), 1);
+        rejectPush("Push failed");
+        QCOMPARE(remoteHead(), first);
+        actions.clear();
+        click(suggestion);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("title").toString(), QString("Push commits?"));
+        QVERIFY(dialog->property("message").toString().contains("1 commit ahead"));
+        QVERIFY(dialog->property("message").toString().contains("origin/main"));
+        click(cancel);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(actions.isEmpty());
+        QCOMPARE(remoteHead(), first);
+
+        // A confirmation for an older branch state must not authorize new commits.
+        click(toolbar);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        git(repo, {"commit", "--allow-empty", "-qm", "Third"});
+        backend.refresh();
+        QTRY_COMPARE(backend.ahead(), 2);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QVERIFY(dialog->property("message").toString().contains("2 commits ahead"));
+        QVERIFY(actions.isEmpty());
+        QCOMPARE(remoteHead(), first);
+        click(accept);
+        QTRY_COMPARE(backend.ahead(), 0);
+        QCOMPARE(remoteHead(), git(repo, {"rev-parse", "HEAD"}));
+        QVERIFY(backend.error().isEmpty());
+    }
+
     void windowLoadsAndAnswersTheKeyboard() {
         // A temp language, theme and repository, so the test never depends
         // on the desktop's or the user's.

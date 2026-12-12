@@ -46,6 +46,7 @@ desktop's look, and stays out of the way.
   toolbar names the worktree you're in.
 - **Remote:** one button that fetches, pulls, pushes or publishes the branch,
   whichever comes next, and says when the repository last fetched.
+  Publishing and pushing ask for confirmation. Escape cancels either action.
 - **Repositories:** Cleartree finds the repositories in the folders you
   choose, groups the ones on GitHub by owner, and marks the ones with
   uncommitted changes (●), commits to push (↑) or commits to pull (↓).
@@ -146,7 +147,7 @@ repositories, in Settings (the gear in the top right, or Ctrl+,).
 | Ctrl+Shift+Backspace | Discard all changes (asks first) |
 | Ctrl+Shift+T | Fetch |
 | Ctrl+Shift+P | Pull |
-| Ctrl+P | Push |
+| Ctrl+P | Push or publish the branch (asks first) |
 | F5 | Refresh |
 | Shift+F5 | Look for repositories again |
 | Ctrl+, | Settings |

@@ -113,6 +113,7 @@
   "Found in %1": "Fundet i %1",
   "From %1": "Fra %1",
   "Git doesn't know your name and email yet. Set them with omarchy setup git, then commit again.": "Git kender ikke dit navn og din e-mail endnu. Angiv dem med omarchy setup git, og commit så igen.",
+  "Git exited without an error message.": "Git afsluttede uden en fejlmeddelelse.",
   "Git won't overwrite your own changes to those files. Commit, stash or discard them first, then try again. A stash that couldn't be restored is kept.": "Git overskriver ikke dine egne ændringer i de filer. Commit, stash eller kassér dem først, og prøv så igen. En stash, der ikke kunne gendannes, bevares.",
   "History": "Historik",
   "Keep in the list": "Behold på listen",
@@ -153,11 +154,16 @@
   "Pick a repository to start": "Vælg et repository for at begynde",
   "Pin to top of group": "Fastgør øverst i gruppen",
   "Publish branch": "Udgiv gren",
+  "Publish branch?": "Udgiv gren?",
+  "Publish failed": "Udgivelse mislykkedes",
+  "Publish “%1” to “%2” and track the remote branch.": "Udgiv “%1” på “%2”, og følg den eksterne gren.",
   "Pull": "Pull",
   "Pull %1": "Pull fra %1",
   "Pulling %1…": "Puller fra %1…",
   "Push": "Push",
   "Push %1": "Push til %1",
+  "Push commits?": "Push commits?",
+  "Push failed": "Push mislykkedes",
   "Push this branch to %1": "Push denne gren til %1",
   "Pushing to %1…": "Pusher til %1…",
   "Put it in": "Læg det i",
@@ -223,5 +229,10 @@
   },
   "git clone failed": "git clone mislykkedes",
   "in worktree %1": "i worktree %1",
-  "just now": "lige nu"
+  "just now": "lige nu",
+  "“%1” is %Ln commits ahead of “%2”.": {
+    "one": "“%1” er %Ln commit foran “%2”.",
+    "other": "“%1” er %Ln commits foran “%2”."
+  },
+  "“%1” tracks “%2”.": "“%1” følger “%2”."
 }

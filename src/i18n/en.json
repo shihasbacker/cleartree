@@ -113,6 +113,7 @@
   "Found in %1": "Found in %1",
   "From %1": "From %1",
   "Git doesn't know your name and email yet. Set them with omarchy setup git, then commit again.": "Git doesn't know your name and email yet. Set them with omarchy setup git, then commit again.",
+  "Git exited without an error message.": "Git exited without an error message.",
   "Git won't overwrite your own changes to those files. Commit, stash or discard them first, then try again. A stash that couldn't be restored is kept.": "Git won't overwrite your own changes to those files. Commit, stash or discard them first, then try again. A stash that couldn't be restored is kept.",
   "History": "History",
   "Keep in the list": "Keep in the list",
@@ -153,11 +154,16 @@
   "Pick a repository to start": "Pick a repository to start",
   "Pin to top of group": "Pin to top of group",
   "Publish branch": "Publish branch",
+  "Publish branch?": "Publish branch?",
+  "Publish failed": "Publish failed",
+  "Publish “%1” to “%2” and track the remote branch.": "Publish “%1” to “%2” and track the remote branch.",
   "Pull": "Pull",
   "Pull %1": "Pull %1",
   "Pulling %1…": "Pulling %1…",
   "Push": "Push",
   "Push %1": "Push %1",
+  "Push commits?": "Push commits?",
+  "Push failed": "Push failed",
   "Push this branch to %1": "Push this branch to %1",
   "Pushing to %1…": "Pushing to %1…",
   "Put it in": "Put it in",
@@ -223,5 +229,10 @@
   },
   "git clone failed": "git clone failed",
   "in worktree %1": "in worktree %1",
-  "just now": "just now"
+  "just now": "just now",
+  "“%1” is %Ln commits ahead of “%2”.": {
+    "one": "“%1” is %Ln commit ahead of “%2”.",
+    "other": "“%1” is %Ln commits ahead of “%2”."
+  },
+  "“%1” tracks “%2”.": "“%1” tracks “%2”."
 }
