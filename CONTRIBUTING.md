@@ -45,6 +45,17 @@ The tests load the real window offscreen, run git in temporary
 repositories, and check the translations, so they never touch your own
 repositories or settings.
 
+To check the frosted menus on a desktop with OpenGL, enable Qt Quick's
+rendering hardware interface. The offscreen platform normally uses
+software rendering and skips the blur shader.
+
+```sh
+QT_QUICK_BACKEND=rhi QSG_RHI_BACKEND=opengl QSG_INFO=1 bin/test -V
+```
+
+Look for the OpenGL renderer in the output. The History menu test checks
+the sampled area on every renderer and the shader input when blur is active.
+
 To see the window without a display, as the tests do:
 
 ```sh

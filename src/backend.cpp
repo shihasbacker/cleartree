@@ -952,6 +952,7 @@ void Backend::loadStatus() {
 
         updateRepositoryEntry(repo, *status);
         loadBranches();
+        ++m_statusEpoch;
         loadHistory();
         loadStashes();
     };
@@ -1199,20 +1200,37 @@ void Backend::loadHistory() {
         readHistory(generation, {});
         return;
     }
+    // A search needs every unpushed commit, which can mean walking the whole
+    // branch, so that list is kept until the next status rather than walked
+    // again on every query.
+    const bool searching = !m_historyQuery.isEmpty();
+    if (searching && m_searchUnpushedEpoch == m_statusEpoch && m_searchUnpushedRepo == repo) {
+        readHistory(generation, m_searchUnpushed);
+        return;
+    }
     QStringList unpushedArgs{"rev-list"};
-    if (m_historyQuery.isEmpty())
+    if (!searching)
         unpushedArgs << "--max-count=" + QString::number(historyLength);
     if (!m_upstream.isEmpty())
         unpushedArgs << "@{upstream}..HEAD";
     else
         unpushedArgs << "HEAD" << "--not" << "--remotes";
-    git(repo, unpushedArgs, [this, generation, repo](int, const QByteArray &unpushedOut, const QByteArray &) {
-        if (generation != m_historyGeneration || repo != m_currentPath)
+    const int epoch = m_statusEpoch;
+    git(repo, unpushedArgs, [this, generation, repo, searching, epoch](int code, const QByteArray &unpushedOut,
+                                                                       const QByteArray &) {
+        if (repo != m_currentPath)
             return;
         QSet<QString> unpushed;
         for (const QString &sha : QString::fromUtf8(unpushedOut).split('\n', Qt::SkipEmptyParts))
             unpushed << sha;
-        readHistory(generation, unpushed);
+        // Kept even if the query changed meanwhile: the next one reuses it.
+        if (searching && code == 0 && epoch == m_statusEpoch) {
+            m_searchUnpushed = unpushed;
+            m_searchUnpushedRepo = repo;
+            m_searchUnpushedEpoch = epoch;
+        }
+        if (generation == m_historyGeneration)
+            readHistory(generation, unpushed);
     });
 }
 
@@ -1255,7 +1273,7 @@ void Backend::readHistory(int generation, const QSet<QString> &unpushed) {
             log->kill();
     };
     connect(log, &QProcess::readyReadStandardOutput, this, read);
-    auto finish = [this, log, generation, result, read](int code) {
+    auto finish = [this, log, generation, result, read](int code, QProcess::ExitStatus status) {
         if (log == m_log)
             m_log = nullptr;
         log->deleteLater();
@@ -1264,8 +1282,12 @@ void Backend::readHistory(int generation, const QSet<QString> &unpushed) {
         read();
         setSearching(false);
         const auto &commits = result->commits;
-        if (code && commits.size() < historyLength)
-            fail(QString::fromUtf8(log->readAllStandardError()));
+        // Reaching the limit kills git on purpose; anything else short of it
+        // that didn't exit cleanly is a failure, a crash included.
+        if ((code || status != QProcess::NormalExit) && commits.size() < historyLength) {
+            const QString error = QString::fromUtf8(log->readAllStandardError()).trimmed();
+            fail(error.isEmpty() ? tr("Could not read the history.") : error);
+        }
         // Follow a new tip, but preserve the selected SHA on a refresh.
         int selected = commits.isEmpty() ? -1 : 0;
         if (!m_commits.isEmpty() && !commits.isEmpty() &&
@@ -1282,7 +1304,7 @@ void Backend::readHistory(int generation, const QSet<QString> &unpushed) {
     connect(log, &QProcess::finished, this, finish);
     connect(log, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart)
-            finish(-1);
+            finish(-1, QProcess::CrashExit);
     });
     QStringList args{"log", "-z", "--format=%H%x1f%h%x1f%an%x1f%at%x1f%s%x1f%D" +
                       (query.isEmpty() ? QString() : QString("%x1f%b"))};
@@ -1642,7 +1664,11 @@ void Backend::openInEditor(const QString &path) {
         const QString launcher = QStandardPaths::findExecutable("omarchy-launch-editor");
         if (!launcher.isEmpty() && QProcess::startDetached(launcher, {dir}))
             return;
-        QStringList command = QProcess::splitCommand(qEnvironmentVariable("VISUAL", qEnvironmentVariable("EDITOR")));
+        // Shells often export VISUAL="" while EDITOR holds the real choice.
+        QString editor = qEnvironmentVariable("VISUAL").trimmed();
+        if (editor.isEmpty())
+            editor = qEnvironmentVariable("EDITOR").trimmed();
+        QStringList command = QProcess::splitCommand(editor);
         if (command.isEmpty()) {
             for (const auto &name : {"code", "codium", "zed", "kate", "nvim", "vim"}) {
                 if (!QStandardPaths::findExecutable(name).isEmpty()) {
@@ -1653,10 +1679,20 @@ void Backend::openInEditor(const QString &path) {
         }
         if (!command.isEmpty()) {
             const QStringList tui{"vi", "vim", "nvim", "nano", "hx", "helix", "micro"};
-            if (tui.contains(QFileInfo(command.first()).fileName()))
-                command = QStringList{"xdg-terminal-exec", "--dir=" + dir, "-e"} + command;
+            // A terminal editor needs a terminal: the desktop's default one
+            // when xdg-terminal-exec is there, else $TERMINAL, as openInTerminal.
+            if (tui.contains(QFileInfo(command.first()).fileName())) {
+                if (const QString exec = QStandardPaths::findExecutable("xdg-terminal-exec"); !exec.isEmpty()) {
+                    command = QStringList{exec, "--dir=" + dir, "-e"} + command;
+                } else {
+                    QStringList terminal = QProcess::splitCommand(qEnvironmentVariable("TERMINAL"));
+                    if (terminal.isEmpty())
+                        terminal << "x-terminal-emulator";
+                    command = terminal + QStringList{"-e"} + command;
+                }
+            }
             const QString program = command.takeFirst();
-            if (QProcess::startDetached(program, command << dir))
+            if (QProcess::startDetached(program, command << dir, dir))
                 return;
         }
     }

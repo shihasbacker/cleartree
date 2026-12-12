@@ -76,8 +76,11 @@ ApplicationWindow {
 
     // Bare keys are off while a text field has the keyboard.
     readonly property bool typing: activeFocusItem !== null && activeFocusItem.hasOwnProperty("cursorPosition")
+    // Window shortcuts aren't blocked by Qt's modal dialogs, so bare keys and
+    // Ctrl+F / Ctrl+P check this before acting on the window behind them.
     readonly property bool popupOpen: repositories.opened || worktreeList.opened || branches.opened || newBranch.opened
                                       || help.opened || repositoryMenu.visible || branchMenu.visible
+                                      || settings.visible || welcome.visible || confirm.visible || pushError.visible
 
     // What the third toolbar button does: none, fetch, publish, pull or push.
     readonly property string remoteAction: backend.remote === "" || backend.unborn ? "none"
@@ -187,7 +190,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+,"; onActivated: settings.opened ? settings.close() : settings.open() }
     Shortcut {
         sequence: "Ctrl+F"
-        enabled: !win.popupOpen && !settings.visible && !welcome.visible && !confirm.visible && backend.currentPath !== ""
+        enabled: !win.popupOpen && backend.currentPath !== ""
         onActivated: {
             win.tab = 1
             history.focusSearch()
@@ -197,7 +200,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+2"; onActivated: win.tab = 1 }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: backend.remote !== ""; onActivated: backend.fetch() }
     Shortcut { sequence: "Ctrl+Shift+P"; enabled: backend.upstream !== ""; onActivated: backend.pull() }
-    Shortcut { sequence: "Ctrl+P"; enabled: win.canPush && !confirm.visible; onActivated: win.confirmPush() }
+    Shortcut { sequence: "Ctrl+P"; enabled: win.canPush && !win.popupOpen; onActivated: win.confirmPush() }
     Shortcut { sequences: ["Ctrl+Return", "Ctrl+Enter"]; enabled: win.tab === 0; onActivated: changes.commit() }
     Shortcut { sequence: "F5"; onActivated: backend.refresh() }
     Shortcut { sequence: "Shift+F5"; onActivated: backend.rescan() }
@@ -343,7 +346,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        ToolTip.visible: containsMouse && !win.popupOpen && !settings.visible && !welcome.visible
+                        ToolTip.visible: containsMouse && !win.popupOpen
                         ToolTip.delay: 500
                         ToolTip.text: qsTr("Settings")
                         onClicked: settings.open()
@@ -927,7 +930,9 @@ ApplicationWindow {
         focus: true
         Material.roundedScale: theme.radius
         background: PopupFrame {}
-        onOpened: if (pushTarget) cancelButton.forceActiveFocus()
+        // Every confirmation guards something hard to undo (a push, a discard,
+        // a deleted stash), so a stray Space or Enter lands on Cancel.
+        onOpened: cancelButton.forceActiveFocus()
         onAccepted: if (action && !stalePush) action()
         onClosed: {
             action = null

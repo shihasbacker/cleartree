@@ -365,4 +365,9 @@ private:
     int m_statusGeneration = 0, m_diffGeneration = 0, m_historyGeneration = 0, m_commitGeneration = 0,
         m_commitDiffGeneration = 0, m_branchesGeneration = 0, m_stashesGeneration = 0, m_stashGeneration = 0,
         m_stashDiffGeneration = 0;
+    // Every unpushed commit, for searches until the next status: walking a
+    // branch with no fetched remote can take a while on a large repository.
+    int m_statusEpoch = 0, m_searchUnpushedEpoch = -1;
+    QString m_searchUnpushedRepo;
+    QSet<QString> m_searchUnpushed;
 };

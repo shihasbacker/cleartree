@@ -75,6 +75,7 @@
   "Copy repository path": "Copy repository path",
   "Could not open a terminal in this folder.": "Could not open a terminal in this folder.",
   "Could not open this folder in an editor.": "Could not open this folder in an editor.",
+  "Could not read the history.": "Could not read the history.",
   "Could not remove the commit draft.": "Could not remove the commit draft.",
   "Could not save the commit draft.": "Could not save the commit draft.",
   "Couldn't listen for the file chooser's answer.": "Couldn't listen for the file chooser's answer.",

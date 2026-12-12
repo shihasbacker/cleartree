@@ -459,63 +459,75 @@ Item {
         }
     }
 
-    // Everything at once.
-    Menu {
+    // Everything at once. The same frosted menus as the toolbar's.
+    ActionMenu {
         id: allMenu
         objectName: "changesMenu"
-        Material.roundedScale: Material.MediumScale
-        MenuItem {
+        Basic.Action {
             text: qsTr("Stash all changes")
+            icon.name: "archive"
             enabled: backend.changes.length > 0 && backend.busy === ""
             onTriggered: backend.stashAll()
         }
-        MenuItem {
+        Basic.Action {
             text: qsTr("Discard all changes…")
+            icon.name: "trash"
             enabled: backend.changes.length > 0 && backend.busy === ""
             onTriggered: root.discardAllRequested()
         }
     }
 
     // One file.
-    Menu {
+    ActionMenu {
         id: fileMenu
         objectName: "fileMenu"
         property int index: -1
         property string path
-        Material.roundedScale: Material.MediumScale
-        MenuItem {
+        Basic.Action {
             text: qsTr("Discard changes…")
+            icon.name: "trash"
             enabled: backend.busy === ""
             onTriggered: root.discardRequested(fileMenu.index)
         }
-        MenuItem {
+        Basic.Action {
             text: qsTr("Stash changes")
+            icon.name: "archive"
             enabled: backend.busy === ""
             onTriggered: backend.stashChange(fileMenu.index)
         }
-        MenuSeparator {}
-        MenuItem {
+        Basic.MenuSeparator {
+            topPadding: 4
+            bottomPadding: 4
+            contentItem: Rectangle {
+                implicitHeight: 1
+                color: Format.border(theme)
+            }
+        }
+        Basic.Action {
             text: qsTr("Copy path")
+            icon.name: "copy"
             onTriggered: backend.copyText(fileMenu.path)
         }
-        MenuItem {
+        Basic.Action {
             text: qsTr("Copy full path")
+            icon.name: "folder"
             onTriggered: backend.copyText(backend.currentPath + "/" + fileMenu.path)
         }
     }
 
     // One stash.
-    Menu {
+    ActionMenu {
         id: stashMenu
         property int index: -1
-        Material.roundedScale: Material.MediumScale
-        MenuItem {
+        Basic.Action {
             text: qsTr("Restore")
+            icon.name: "restore"
             enabled: backend.busy === ""
             onTriggered: backend.restoreStash(stashMenu.index)
         }
-        MenuItem {
+        Basic.Action {
             text: qsTr("Delete…")
+            icon.name: "trash"
             enabled: backend.busy === ""
             onTriggered: root.dropStashRequested(stashMenu.index)
         }

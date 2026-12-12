@@ -17,6 +17,8 @@ Item {
         search.selectAll()
     }
     function move(step) {
+        if (commits.count === 0)
+            return
         backend.selectCommit(Math.max(0, Math.min(commits.count - 1, backend.selectedCommit + step)))
         if (backend.selectedCommit >= 0)
             commits.positionViewAtIndex(backend.selectedCommit, ListView.Contain)

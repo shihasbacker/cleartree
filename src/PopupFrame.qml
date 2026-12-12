@@ -6,6 +6,15 @@ import "Format.js" as Format
 Item {
     id: frame
     property Item backdrop
+    // Popups live in the overlay. Map their actual position after Qt fits
+    // them to the window, including any inset of the background itself.
+    readonly property rect backdropRect: {
+        const popup = frame.parent
+        if (!frame.visible || !backdrop || !popup || !popup.parent)
+            return Qt.rect(0, 0, 0, 0)
+        return backdrop.mapFromItem(popup.parent, popup.x + frame.x, popup.y + frame.y,
+                                    frame.width, frame.height)
+    }
     // Material's Dialog rounds its header and footer by its background's radius.
     readonly property real radius: Math.max(10, Math.min(14, theme.radius))
 
@@ -31,8 +40,9 @@ Item {
         sourceComponent: Item {
             ShaderEffectSource {
                 id: sample
+                objectName: "backdropSample"
                 sourceItem: frame.backdrop
-                sourceRect: Qt.rect(frame.parent.x, frame.parent.y, frame.width, frame.height)
+                sourceRect: frame.backdropRect
                 textureSize: Qt.size(Math.ceil(frame.width / 2), Math.ceil(frame.height / 2))
                 visible: false
             }

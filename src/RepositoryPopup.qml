@@ -234,7 +234,6 @@ Popup {
                     }
                     IconButton {
                         objectName: row.header ? "" : "pin"
-                        checkable: true
                         checked: !!row.modelData.pinned
                         iconName: checked ? "pinned" : "pin"
                         opacity: checked || hovered || visualFocus || row.index === root.highlighted ? 1 : 0.75
@@ -242,7 +241,7 @@ Popup {
                             ? (checked ? qsTr("Unpin repository") : qsTr("Pin to top of group"))
                             : (checked ? qsTr("Remove from the list") : qsTr("Keep in the list"))
                         ToolTip.visible: hovered && !down && !root.actionsOpen
-                        onClicked: root.setPinned(row.modelData.path, checked)
+                        onClicked: root.setPinned(row.modelData.path, !row.modelData.pinned)
                     }
                 }
             }

@@ -22,6 +22,7 @@
 #include <QTemporaryDir>
 #include <QXmlStreamReader>
 #include <QtTest>
+#include <optional>
 
 #include "appicon.h"
 #include "backend.h"
@@ -640,6 +641,34 @@ private slots:
             QCOMPARE(output.readAll(), "1\n" + (QString(name) == "terminal" ? QByteArray("--dir=") : QByteArray())
                                        + folder.toUtf8() + "\n");
         }
+    }
+
+    void terminalEditorsOpenInTheConfiguredTerminal() {
+        QTemporaryDir root;
+        const auto folder = root.filePath("project");
+        QVERIFY(QDir().mkpath(folder));
+        const QString terminal = root.filePath("term");
+        QVERIFY(write(terminal, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.out\"\n"));
+        QVERIFY(QFile::setPermissions(terminal, QFile::ReadOwner | QFile::ExeOwner));
+        Backend backend({}, root.filePath("settings.json"));
+        // An empty VISUAL defers to EDITOR, and without Omarchy's launcher or
+        // xdg-terminal-exec on PATH a terminal editor runs in $TERMINAL.
+        QList<std::pair<const char *, std::optional<QByteArray>>> saved;
+        for (const char *name : {"PATH", "VISUAL", "EDITOR", "TERMINAL"})
+            saved.append({name, qEnvironmentVariableIsSet(name) ? std::optional(qgetenv(name)) : std::nullopt});
+        const auto reset = qScopeGuard([&] {
+            for (const auto &[name, value] : saved)
+                value ? qputenv(name, *value) : qunsetenv(name);
+        });
+        qputenv("PATH", root.path().toUtf8());
+        qputenv("VISUAL", "");
+        qputenv("EDITOR", "nvim");
+        qputenv("TERMINAL", terminal.toUtf8());
+        backend.openInEditor(folder);
+        QFile output(terminal + ".out");
+        QTRY_VERIFY(output.size() > 0);
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        QCOMPARE(output.readAll(), "-e\nnvim\n" + folder.toUtf8() + "\n");
     }
 
     void commitsOnlyTheTickedFiles() {
@@ -1587,6 +1616,15 @@ private slots:
         // Discarding asks first: Escape keeps the change, Discard sends it to the Trash.
         QTest::keyClick(window, Qt::Key_Backspace, Qt::ControlModifier | Qt::ShiftModifier);
         QTRY_VERIFY(confirm->property("opened").toBool());
+        // Bare keys belong to the dialog, not the file list behind it, and
+        // the dialog starts on Cancel: Space keeps both the tick and the file.
+        QCOMPARE(backend.includedCount(), 1);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(!confirm->property("visible").toBool());
+        QCOMPARE(backend.includedCount(), 1);
+        QCOMPARE(backend.changes().size(), 1);
+        QTest::keyClick(window, Qt::Key_Backspace, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(confirm->property("opened").toBool());
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!confirm->property("visible").toBool());
         QCOMPARE(backend.changes().size(), 1);
@@ -1632,11 +1670,33 @@ private slots:
         auto *copyPath = item(commitDiff, "filePathsButton");
         QVERIFY(copyPath);
         QTRY_VERIFY(copyPath->isVisible());
+        // The diff is offset by both split views. A popup's final position
+        // in the overlay, not its local position in the diff, sets the blur.
+        auto checkBackdrop = [&](QObject *menu) {
+            auto *frame = menu->property("background").value<QQuickItem *>();
+            QVERIFY(frame);
+            auto *source = frame->property("backdrop").value<QQuickItem *>();
+            QVERIFY(source);
+            QCOMPARE(source, window->property("contentItem").value<QQuickItem *>());
+            const QRectF expected = frame->mapRectToItem(source, frame->boundingRect());
+            QVERIFY(!expected.isEmpty());
+            QCOMPARE(frame->property("backdropRect").toRectF(), expected);
+            if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
+                auto *sample = item(frame, "backdropSample");
+                QVERIFY(sample);
+                QCOMPARE(sample->property("sourceItem").value<QQuickItem *>(), source);
+                QCOMPARE(sample->property("sourceRect").toRectF(), expected);
+            }
+        };
         for (bool full : {false, true}) {
-            QTest::mouseClick(window, Qt::LeftButton, {}, copyPath->mapToScene(QPointF(14, 14)).toPoint());
+            if (full)
+                QTest::mouseClick(window, Qt::RightButton, {}, commitDiff->mapToScene(QPointF(32, 22)).toPoint());
+            else
+                QTest::mouseClick(window, Qt::LeftButton, {}, copyPath->mapToScene(QPointF(14, 14)).toPoint());
             auto *paths = commitDiff->findChild<QObject *>("diffPaths");
             QVERIFY(paths);
             QTRY_VERIFY(paths->property("opened").toBool());
+            checkBackdrop(paths);
             QTest::keyClick(window, Qt::Key_Down);
             if (full)
                 QTest::keyClick(window, Qt::Key_Down);

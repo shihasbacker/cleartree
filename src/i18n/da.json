@@ -75,6 +75,7 @@
   "Copy repository path": "Kopiér repositoriets sti",
   "Could not open a terminal in this folder.": "Kunne ikke åbne en terminal i denne mappe.",
   "Could not open this folder in an editor.": "Kunne ikke åbne denne mappe i en editor.",
+  "Could not read the history.": "Kunne ikke læse historikken.",
   "Could not remove the commit draft.": "Kunne ikke fjerne commitkladden.",
   "Could not save the commit draft.": "Kunne ikke gemme commitkladden.",
   "Couldn't listen for the file chooser's answer.": "Kunne ikke lytte efter filvælgerens svar.",

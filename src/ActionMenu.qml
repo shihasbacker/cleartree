@@ -8,7 +8,8 @@ Basic.Menu {
     padding: 6
     margins: 6
     implicitWidth: Math.min(320, Math.max(216, implicitContentWidth + 12))
-    background: PopupFrame { backdrop: menu.parent }
+    // Menus can extend beyond their pane. Sample the content below the overlay.
+    background: PopupFrame { backdrop: Basic.ApplicationWindow.contentItem }
     delegate: Basic.MenuItem {
         id: entry
         implicitHeight: 34
