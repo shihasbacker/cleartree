@@ -1,0 +1,50 @@
+import QtQuick
+import QtQuick.Shapes
+
+// Draw the small controls on one 24-unit grid so their size and baseline
+// don't depend on which icon fonts the desktop has installed.
+Item {
+    id: icon
+    required property string name
+    property color color: theme.foreground
+    property int size: 18
+    implicitWidth: size
+    implicitHeight: size
+
+    Shape {
+        anchors.centerIn: parent
+        width: 24
+        height: 24
+        scale: icon.size / 24
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: icon.name === "git" ? "transparent" : icon.color
+            strokeWidth: icon.name === "git" ? -1 : 1.8
+            fillColor: icon.name === "git" ? icon.color : "transparent"
+            fillRule: ShapePath.OddEvenFill
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg {
+                path: {
+                    switch (icon.name) {
+                    case "folder": return "M2 6 Q2 4 4 4 H9 L12 7 H20 Q22 7 22 9 V18 Q22 20 20 20 H4 Q2 20 2 18 Z M2 10 H22"
+                    case "git": return "M10.6 1.6 Q12 .2 13.4 1.6 L22.4 10.6 Q23.8 12 22.4 13.4 L13.4 22.4 Q12 23.8 10.6 22.4 L1.6 13.4 Q.2 12 1.6 10.6 L7.1 5.1 L10 8 A2.2 2.2 0 0 0 11 11 V15 A2.2 2.2 0 1 0 13 15 V11 L14.5 12.5 A2.2 2.2 0 1 0 16 11 L14 9 A2.2 2.2 0 0 0 11.5 6.5 L8.6 3.6 Z"
+                    case "link": return "M10 14 L14 10 M9 9 L5 13 A4.25 4.25 0 0 0 11 19 L14 16 M10 8 L13 5 A4.25 4.25 0 0 1 19 11 L16 14"
+                    case "search": return "M17 10 A7 7 0 1 1 3 10 A7 7 0 1 1 17 10 M15 15 L21 21"
+                    case "system": return "M4 3.5 H20 Q22 3.5 22 5.5 V15 Q22 17 20 17 H4 Q2 17 2 15 V5.5 Q2 3.5 4 3.5 Z M12 17 V21 M8 21 H16"
+                    case "light": return "M16.5 12 A4.5 4.5 0 1 1 7.5 12 A4.5 4.5 0 1 1 16.5 12 M12 2 V4 M12 20 V22 M2 12 H4 M20 12 H22 M5 5 L6.5 6.5 M17.5 17.5 L19 19 M5 19 L6.5 17.5 M17.5 6.5 L19 5"
+                    case "dark": return "M20.8 14.2 A9 9 0 1 1 9.8 3.2 A8.5 8.5 0 0 0 20.8 14.2 Z"
+                    case "repository": return "M4 18 V5 Q4 2.5 6.5 2.5 H20 V21 H16 M20 15.5 H6.5 A2.75 2.75 0 0 0 6.5 21 M9 15.5 V22 L11.5 20 L14 22 V15.5"
+                    case "branch": return "M6 3 V15 M6 15 C6 10 18 15 18 8 M9 18 A3 3 0 1 1 3 18 A3 3 0 1 1 9 18 M21 5 A3 3 0 1 1 15 5 A3 3 0 1 1 21 5"
+                    case "refresh": return "M3 4 V10 H9 M3 10 A9.3 9.3 0 0 1 20 7 M21 20 V14 H15 M21 14 A9.3 9.3 0 0 1 4 17"
+                    case "up": return "M12 21 V3 M5 10 L12 3 L19 10"
+                    case "down": return "M12 3 V21 M5 14 L12 21 L19 14"
+                    case "chevron": return "M6 9 L12 15 L18 9"
+                    case "close": return "M6 6 L18 18 M18 6 L6 18"
+                    default: return ""
+                    }
+                }
+            }
+        }
+    }
+}

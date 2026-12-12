@@ -8,8 +8,8 @@ Rectangle {
     property int tick: 0
     signal toggled()
 
-    implicitWidth: 15
-    implicitHeight: 15
+    implicitWidth: 16
+    implicitHeight: 16
     radius: Math.min(3, theme.radius)
     color: tick > 0 ? theme.accent
          : area.containsMouse ? Format.hover(theme)
@@ -28,7 +28,7 @@ Rectangle {
         visible: root.tick > 0
         text: root.tick === 2 ? "–" : "✓"
         color: theme.accentForeground
-        font.pixelSize: 10
+        font.pixelSize: 12
         font.bold: true
     }
     MouseArea {

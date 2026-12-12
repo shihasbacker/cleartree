@@ -6,12 +6,12 @@ import "Format.js" as Format
 // above it as Material's does, so dense panels keep their rows tight.
 Basic.TextField {
     id: root
-    property string glyph
+    property string iconName
 
-    implicitHeight: 34
-    leftPadding: glyph !== "" ? 32 : 10
+    implicitHeight: 36
+    leftPadding: iconName !== "" ? 36 : 10
     rightPadding: 10
-    font.pixelSize: 13
+    font.pixelSize: 14
     color: Format.fg(theme)
     placeholderTextColor: Format.subtle(theme)
     selectionColor: theme.accent
@@ -19,22 +19,20 @@ Basic.TextField {
     verticalAlignment: TextInput.AlignVCenter
 
     background: Rectangle {
-        radius: Math.min(6, theme.radius)
+        radius: 6
         color: Format.inputBg(theme)
         border.width: root.activeFocus ? 1.5 : 1
         border.color: root.activeFocus ? theme.accent : Format.inputBorder(theme)
 
         Behavior on border.color { ColorAnimation { duration: 110 } }
 
-        Text {
-            textFormat: Text.PlainText
-            visible: root.glyph !== ""
+        UiIcon {
+            visible: root.iconName !== ""
             anchors.left: parent.left
             anchors.leftMargin: 10
             anchors.verticalCenter: parent.verticalCenter
-            text: root.glyph
-            font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 12
+            name: root.iconName
+            size: 16
             color: root.activeFocus ? theme.accent : Format.muted(theme)
         }
     }

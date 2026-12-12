@@ -1,5 +1,7 @@
 .pragma library
 
+var uiFamily = Qt.fontFamilies().includes("Adwaita Sans") ? "Adwaita Sans" : "sans-serif"
+
 // "5 minutes ago" for a Unix time in seconds, against now in milliseconds;
 // a date once it is a month old. Bindings pass the Omarchy language too, so
 // they say it again in the new language when it changes.
@@ -42,11 +44,15 @@ function fg(theme) {
 }
 
 function muted(theme) {
-    return mix(theme.background, theme.foreground, theme.light ? 0.64 : 0.62)
+    return mix(theme.background, theme.foreground, theme.light ? 0.74 : 0.76)
 }
 
 function subtle(theme) {
-    return mix(theme.background, theme.foreground, theme.light ? 0.48 : 0.45)
+    return mix(theme.background, theme.foreground, theme.light ? 0.60 : 0.62)
+}
+
+function scrim(theme) {
+    return Qt.rgba(0, 0, 0, theme.light ? 0.22 : 0.42)
 }
 
 function chrome(theme) {
@@ -84,7 +90,7 @@ function hover(theme) {
 }
 
 function selected(theme) {
-    return tint(theme.accent, theme.light ? 0.14 : 0.16)
+    return tint(theme.accent, theme.light ? 0.12 : 0.18)
 }
 
 // A repository's folder for a list heading, without the searched folder

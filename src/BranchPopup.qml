@@ -71,7 +71,7 @@ Popup {
     onRowsChanged: if (highlighted >= rows.length || highlighted < 0 || rows[highlighted].header)
                        highlighted = firstBranch(0, 1)
 
-    background: PopupFrame {}
+    background: PopupFrame { backdrop: root.parent }
 
     ColumnLayout {
         anchors.fill: parent
@@ -87,7 +87,7 @@ Popup {
                 id: filter
                 objectName: "branchFilter"
                 Layout.fillWidth: true
-                glyph: "\uf002"
+                iconName: "search"
                 placeholderText: qsTr("Filter branches")
                 Keys.onDownPressed: root.move(1)
                 Keys.onUpPressed: root.move(-1)
@@ -97,7 +97,7 @@ Popup {
                 text: qsTr("New branch")
                 focusPolicy: Qt.NoFocus
                 flat: true
-                font.pixelSize: 13
+                font.pixelSize: 14
                 Material.roundedScale: theme.radius
                 onClicked: {
                     root.close()
@@ -122,7 +122,7 @@ Popup {
                 required property int index
                 width: ListView.view.width
                 height: modelData.header ? 30 : 34
-                radius: Math.min(5, theme.radius)
+                radius: 5
                 color: !modelData.header && index === root.highlighted ? Format.selected(theme) : "transparent"
 
                 Label {
@@ -133,7 +133,7 @@ Popup {
                     verticalAlignment: Text.AlignBottom
                     bottomPadding: 4
                     text: (row.modelData.kind === "remote" ? qsTr("Remote branches") : qsTr("Local branches")).toUpperCase()
-                    font.pixelSize: 10
+                    font.pixelSize: 11
                     font.bold: true
                     font.letterSpacing: 0.6
                     color: root.muted
@@ -155,8 +155,8 @@ Popup {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: row.modelData.name || ""
-                        font.bold: row.modelData.current === true
-                        font.pixelSize: 13
+                        font.weight: row.modelData.current ? Font.DemiBold : Font.Normal
+                        font.pixelSize: 14
                         color: row.modelData.current === true || row.index === root.highlighted ? Format.fg(theme) : theme.foreground
                         elide: Text.ElideRight
                     }

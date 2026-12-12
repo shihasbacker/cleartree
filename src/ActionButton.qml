@@ -58,7 +58,7 @@ AbstractButton {
                 textFormat: Text.PlainText
                 anchors.verticalCenter: parent.verticalCenter
                 text: root.text
-                font.pixelSize: 13
+                font.pixelSize: 14
                 font.bold: true
                 color: root.primary ? theme.accentForeground : Format.fg(theme)
             }

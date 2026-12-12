@@ -1291,6 +1291,23 @@ private slots:
         drag(commitFiles, 6, -20);
         QTRY_COMPARE(commitFiles->width(), filesWidth + 20);
 
+        // Shrinking the window with both dividers moved still leaves room
+        // for the diff. Growing it restores the user's widths.
+        auto *commitDiff = item(window->contentItem(), "commitDiff");
+        QVERIFY(commitDiff);
+        const QSize wide = window->size();
+        window->resize(900, 520);
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTRY_VERIFY(commitDiff->width() >= 360);
+        window->resize(window->minimumSize());
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTRY_VERIFY(commitDiff->width() >= 280);
+        QTRY_VERIFY(commitDiff->mapToScene(QPointF(commitDiff->width(), 0)).x() <= window->width());
+        window->resize(wide);
+        QTRY_COMPARE(leftPane->width(), leftWidth + 30);
+        QTRY_COMPARE(commitFiles->width(), filesWidth + 20);
+        QTRY_COMPARE(repositoryButton->width(), buttonWidth - 20);
+
         // The repository and branch lists open from the keyboard, and close on Escape.
         auto *repositories = window->findChild<QObject *>("repositories");
         QTest::keyClick(window, Qt::Key_T, Qt::ControlModifier);
@@ -1311,14 +1328,30 @@ private slots:
                               target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint());
         };
         auto *branchButton = item(window->contentItem(), "branchButton");
-        clickCenter(repositoryButton);
-        QTRY_VERIFY(repositories->property("opened").toBool());
+        // The background stays at its hover tint as the list opens. Sample
+        // above the icon while the button switches to its open state.
+        const auto openFromHover = [&](QQuickItem *target, QObject *popup) {
+            QTest::mouseMove(window, target->mapToScene(QPointF(24, 12)).toPoint());
+            QTest::qWait(150);
+            const auto background = [&] {
+                const QImage shot = window->grabWindow();
+                const QPointF point = target->mapToScene(QPointF(24, 6));
+                return shot.pixelColor((point * shot.devicePixelRatio()).toPoint());
+            };
+            const QColor before = background();
+            clickCenter(target);
+            QTRY_VERIFY(popup->property("opened").toBool());
+            for (int i = 0; i < 8; ++i) {
+                QTest::qWait(16);
+                QCOMPARE(background(), before);
+            }
+        };
+        openFromHover(repositoryButton, repositories);
         clickCenter(repositoryButton);
         QTRY_VERIFY(!repositories->property("visible").toBool());
         QTest::qWait(150);
         QVERIFY(!repositories->property("opened").toBool());
-        clickCenter(branchButton);
-        QTRY_VERIFY(branches->property("opened").toBool());
+        openFromHover(branchButton, branches);
         clickCenter(branchButton);
         QTRY_VERIFY(!branches->property("visible").toBool());
         // With one list open, another button switches to its own list.
@@ -1336,8 +1369,7 @@ private slots:
         QTRY_VERIFY(worktreeButton->isVisible());
         QCOMPARE(worktreeButton->property("value").toString(), QString("Main worktree"));
         auto *worktreeList = window->findChild<QObject *>("worktrees");
-        clickCenter(worktreeButton);
-        QTRY_VERIFY(worktreeList->property("opened").toBool());
+        openFromHover(worktreeButton, worktreeList);
         clickCenter(worktreeButton);
         QTRY_VERIFY(!worktreeList->property("visible").toBool());
         QTest::qWait(150);
@@ -1398,6 +1430,20 @@ private slots:
         QTest::mouseClick(window, Qt::LeftButton, {}, light->mapToScene(QPointF(light->width() / 2, light->height() / 2)).toPoint());
         QTRY_COMPARE(theme.mode(), QString("light"));
         QVERIFY(theme.light());
+        window->resize(window->minimumSize());
+        // The overlay recenters on the next frame, after the resize event.
+        auto *cloneOption = item(settingsContent, "source-clone");
+        QVERIFY(cloneOption);
+        QTRY_VERIFY(cloneOption->mapToScene(QPointF(cloneOption->width(), 0)).x() <= window->width());
+        clickCenter(cloneOption);
+        QTRY_VERIFY(item(settingsContent, "cloneUrl")->isVisible());
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QVERIFY(settings->property("height").toReal() <= window->height());
+        auto *cloneAction = item(settingsContent, "cloneButton");
+        QVERIFY(cloneAction);
+        QTRY_VERIFY(cloneAction->mapToItem(settingsContent, QPointF(0, cloneAction->height())).y()
+                    <= settingsContent->height());
+        window->resize(wide);
         QTest::keyClick(window, Qt::Key_Escape);
         QTRY_VERIFY(!settings->property("visible").toBool());
 

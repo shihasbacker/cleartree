@@ -23,8 +23,8 @@ ColumnLayout {
         prefix: "source-"
         current: root.source
         options: [
-            { value: "local", glyph: "", label: qsTr("Local folder") },
-            { value: "clone", glyph: "", label: qsTr("Clone from URL") }
+            { value: "local", icon: "folder", label: qsTr("Local folder") },
+            { value: "clone", icon: "git", label: qsTr("Clone from URL") }
         ]
         onPicked: value => {
             root.source = value

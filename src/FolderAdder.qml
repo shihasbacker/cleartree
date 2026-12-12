@@ -41,7 +41,7 @@ ColumnLayout {
             id: field
             objectName: "folderPath"
             Layout.fillWidth: true
-            glyph: ""
+            iconName: "folder"
             placeholderText: qsTr("Folder path, like ~/Code")
             onTextChanged: error.text = ""
             onAccepted: if (text.trim() !== "") root.add(text)

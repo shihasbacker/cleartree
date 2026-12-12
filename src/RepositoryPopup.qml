@@ -76,7 +76,7 @@ Popup {
     onRowsChanged: if (highlighted < 0 || highlighted >= rows.length || rows[highlighted].header)
                        highlighted = firstRepository(0, 1)
 
-    background: PopupFrame {}
+    background: PopupFrame { backdrop: root.parent }
 
     ColumnLayout {
         anchors.fill: parent
@@ -89,7 +89,7 @@ Popup {
             id: filter
             objectName: "repositoryFilter"
             Layout.fillWidth: true
-            glyph: ""
+            iconName: "search"
             placeholderText: qsTr("Filter repositories")
             Keys.onDownPressed: root.move(1)
             Keys.onUpPressed: root.move(-1)
@@ -115,7 +115,7 @@ Popup {
                 readonly property bool family: modelData.path === root.mainPath
                 width: ListView.view.width
                 height: header ? (index === 0 ? 24 : 34) : 34
-                radius: Math.min(5, theme.radius)
+                radius: 5
                 color: !header && index === root.highlighted ? Format.selected(theme) : "transparent"
 
                 RowLayout {
@@ -140,7 +140,7 @@ Popup {
                         text: row.modelData.group === ":added" ? qsTr("Added").toUpperCase()
                             : row.modelData.group === ":other" ? qsTr("Not on GitHub").toUpperCase()
                             : String(row.modelData.group || "").toUpperCase()
-                        font.pixelSize: 10
+                        font.pixelSize: 11
                         font.bold: true
                         font.letterSpacing: 0.6
                         color: root.muted
@@ -171,18 +171,17 @@ Popup {
                     anchors.rightMargin: 10
                     spacing: 8
 
-                    Label {
-                        textFormat: Text.PlainText
-                        text: "\uf401"
-                        font.family: "JetBrainsMono Nerd Font"
+                    UiIcon {
+                        name: "repository"
+                        size: 16
                         color: row.open || row.family ? theme.accent : root.muted
                     }
                     Label {
                         textFormat: Text.PlainText
                         Layout.fillWidth: true
                         text: row.modelData.name || ""
-                        font.bold: row.open || row.family
-                        font.pixelSize: 13
+                        font.weight: row.open || row.family ? Font.DemiBold : Font.Normal
+                        font.pixelSize: 14
                         color: row.open || row.family || row.index === root.highlighted ? Format.fg(theme) : theme.foreground
                         elide: Text.ElideRight
                     }

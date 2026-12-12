@@ -16,7 +16,10 @@ ColumnLayout {
     // The folder name follows the URL until the user types one of their own.
     property bool nameEdited: false
     // backend.roots is read so the plan is worked out again when it changes.
-    readonly property var plan: (backend.roots, backend.clonePlan(url.text, location.text, name.text))
+    readonly property var plan: {
+        const folders = backend.roots
+        return backend.clonePlan(url.text, location.text, name.text)
+    }
     readonly property bool ready: plan.problem === "" && !backend.cloning
 
     function reset() {
@@ -50,7 +53,7 @@ ColumnLayout {
         id: url
         objectName: "cloneUrl"
         Layout.fillWidth: true
-        glyph: ""
+        iconName: "link"
         enabled: !backend.cloning
         placeholderText: qsTr("Repository URL, like https://github.com/owner/repo.git")
         onTextChanged: {
@@ -68,7 +71,7 @@ ColumnLayout {
             id: location
             objectName: "cloneLocation"
             Layout.fillWidth: true
-            glyph: ""
+            iconName: "folder"
             enabled: !backend.cloning
             placeholderText: qsTr("Where to put it, like ~/Code")
             onTextChanged: error.text = ""
@@ -146,12 +149,10 @@ ColumnLayout {
                     id: chipRow
                     anchors.centerIn: parent
                     spacing: 5
-                    Label {
-                        textFormat: Text.PlainText
+                    UiIcon {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: ""
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 11
+                        name: "folder"
+                        size: 14
                         color: chip.chosen ? theme.accent : root.muted
                     }
                     Label {

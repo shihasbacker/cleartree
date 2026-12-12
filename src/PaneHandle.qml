@@ -7,6 +7,7 @@ import "Format.js" as Format
 // or drag.
 Item {
     id: handle
+    property int inset: 0
     implicitWidth: 1
     implicitHeight: 1
     z: 100
@@ -29,7 +30,8 @@ Item {
     Rectangle {
         x: handle.active ? -1 : 0
         width: handle.active ? 3 : 1
-        height: parent.height
+        anchors.verticalCenter: parent.verticalCenter
+        height: handle.active ? parent.height : parent.height - 2 * handle.inset
         color: handle.active ? theme.accent : Format.border(theme)
 
         Behavior on color { ColorAnimation { duration: 120 } }

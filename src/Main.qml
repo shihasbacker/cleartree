@@ -2,6 +2,7 @@ import QtCore
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Controls.Basic as Basic
 import QtQuick.Layouts
 import "Format.js" as Format
 
@@ -9,11 +10,13 @@ ApplicationWindow {
     id: win
     width: 1280
     height: 800
-    minimumWidth: 900
+    minimumWidth: 720
     minimumHeight: 520
     visible: true
     title: backend.currentName !== "" ? backend.currentName + " — Cleartree" : "Cleartree"
     color: theme.background
+    font.family: Format.uiFamily
+    font.pixelSize: 14
 
     Material.theme: theme.light ? Material.Light : Material.Dark
     Material.accent: theme.accent
@@ -179,7 +182,9 @@ ApplicationWindow {
         }
     }
 
-    Item {
+    Rectangle {
+        id: workspace
+        color: theme.background
         anchors.fill: parent
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
@@ -192,7 +197,7 @@ ApplicationWindow {
             Rectangle {
                 id: toolbar
                 Layout.fillWidth: true
-                Layout.preferredHeight: 54
+                Layout.preferredHeight: 62
                 color: Format.chrome(theme)
 
                 // Drag the lines between the buttons to resize them.
@@ -204,14 +209,14 @@ ApplicationWindow {
                     anchors.bottom: parent.bottom
                     anchors.right: settingsButton.left
                     orientation: Qt.Horizontal
-                    handle: PaneHandle {}
+                    handle: PaneHandle { inset: 15 }
 
                     ToolbarButton {
                         id: repositoryButton
                         objectName: "repositoryButton"
-                        SplitView.preferredWidth: 280
+                        implicitWidth: Math.min(280, Math.round(toolbarSplit.width * (worktreeButton.visible ? 0.27 : 0.34)))
                         SplitView.minimumWidth: 160
-                        glyph: "\uf401"
+                        iconName: "repository"
                         caption: qsTr("Current repository")
                         value: win.mainPath !== "" ? Format.base(win.mainPath)
                              : backend.scanning ? qsTr("Looking…") : qsTr("None")
@@ -222,9 +227,9 @@ ApplicationWindow {
                         id: worktreeButton
                         objectName: "worktreeButton"
                         visible: win.worktrees.length > 1
-                        SplitView.preferredWidth: 230
+                        implicitWidth: Math.min(230, Math.round(toolbarSplit.width * 0.24))
                         SplitView.minimumWidth: 140
-                        glyph: "\uf413"
+                        iconName: "folder"
                         caption: qsTr("Current worktree")
                         value: win.inWorktree ? backend.currentName : qsTr("Main worktree")
                         open: worktreeList.opened
@@ -233,10 +238,10 @@ ApplicationWindow {
                     ToolbarButton {
                         id: branchButton
                         objectName: "branchButton"
-                        SplitView.preferredWidth: 260
+                        implicitWidth: Math.min(260, Math.round(toolbarSplit.width * (worktreeButton.visible ? 0.25 : 0.32)))
                         SplitView.minimumWidth: 150
                         enabled: backend.currentPath !== ""
-                        glyph: "\ue725"
+                        iconName: "branch"
                         caption: qsTr("Current branch")
                         value: backend.detached ? qsTr("Detached HEAD") : backend.branch
                         open: branches.opened
@@ -248,11 +253,10 @@ ApplicationWindow {
                         SplitView.minimumWidth: 150
                         enabled: win.remoteAction !== "none"
                         dropdown: false
-                        busy: backend.busy === "fetch" || backend.busy === "pull" || backend.busy === "push"
                         behind: backend.busy === "" && win.remoteAction === "pull" ? backend.behind : 0
                         ahead: backend.busy === "" && (win.remoteAction === "pull" || win.remoteAction === "push") ? backend.ahead : 0
-                        glyph: win.remoteAction === "push" || win.remoteAction === "publish" ? "↑"
-                             : win.remoteAction === "pull" ? "↓" : "\uf46a"
+                        iconName: win.remoteAction === "push" || win.remoteAction === "publish" ? "up"
+                                : win.remoteAction === "pull" ? "down" : "refresh"
                         value: {
                             let remote = backend.remote
                             if (backend.busy === "fetch") return qsTr("Fetching %1…").arg(remote)
@@ -281,15 +285,15 @@ ApplicationWindow {
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    width: 54
-                    color: settings.opened ? theme.background
-                         : settingsArea.containsMouse ? Format.hover(theme) : "transparent"
+                    width: toolbar.height
+                    color: Format.tint(theme.foreground, settings.opened || settingsArea.containsMouse ? 0.06 : 0)
                     Behavior on color { ColorAnimation { duration: 110 } }
 
                     Rectangle {
                         anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
                         width: 1
-                        height: parent.height
+                        height: parent.height - 30
                         color: win.line
                     }
                     Label {
@@ -305,7 +309,7 @@ ApplicationWindow {
                         anchors.fill: parent
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
-                        ToolTip.visible: containsMouse
+                        ToolTip.visible: containsMouse && !win.popupOpen && !settings.visible && !welcome.visible
                         ToolTip.delay: 500
                         ToolTip.text: qsTr("Settings")
                         onClicked: settings.open()
@@ -330,21 +334,39 @@ ApplicationWindow {
 
                 // Left: the Changes and History tabs.
                 Rectangle {
+                    id: leftPane
                     objectName: "leftPane"
-                    SplitView.preferredWidth: 340
+                    implicitWidth: Math.round(Math.max(280, Math.min(360, mainSplit.width * 0.285)))
                     SplitView.minimumWidth: 260
-                    SplitView.maximumWidth: 640
+                    SplitView.maximumWidth: Math.min(640, mainSplit.width - detail.SplitView.minimumWidth - 1)
                     color: theme.background
 
                     ColumnLayout {
                         anchors.fill: parent
                         spacing: 0
 
-                        TabBar {
+                        component ViewTab: Basic.TabButton {
+                            id: viewTab
+                            implicitHeight: 46
+                            focusPolicy: Qt.NoFocus
+                            hoverEnabled: true
+                            background: Rectangle {
+                                color: viewTab.hovered && !viewTab.checked ? Format.hover(theme) : "transparent"
+                                Rectangle {
+                                    visible: viewTab.checked
+                                    anchors.bottom: parent.bottom
+                                    width: parent.width
+                                    height: 2
+                                    color: theme.accent
+                                }
+                            }
+                        }
+
+                        Basic.TabBar {
                             id: tabs
                             objectName: "tabs"
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 38
+                            Layout.preferredHeight: 46
                             currentIndex: win.tab
                             onCurrentIndexChanged: win.tab = currentIndex
                             background: Rectangle {
@@ -356,20 +378,8 @@ ApplicationWindow {
                                     color: win.line
                                 }
                             }
-                            TabButton {
+                            ViewTab {
                                 id: changesTab
-                                height: 38
-                                focusPolicy: Qt.NoFocus
-                                background: Rectangle {
-                                    color: changesTab.hovered && !changesTab.checked ? Format.hover(theme) : "transparent"
-                                    Rectangle {
-                                        visible: changesTab.checked
-                                        anchors.bottom: parent.bottom
-                                        width: parent.width
-                                        height: 2
-                                        color: theme.accent
-                                    }
-                                }
                                 contentItem: Item {
                                     implicitWidth: changesRow.implicitWidth
                                     implicitHeight: changesRow.implicitHeight
@@ -381,8 +391,8 @@ ApplicationWindow {
                                             textFormat: Text.PlainText
                                             anchors.verticalCenter: parent.verticalCenter
                                             text: qsTr("Changes")
-                                            font.pixelSize: 13
-                                            font.bold: changesTab.checked
+                                            font.pixelSize: 14
+                                            font.weight: changesTab.checked ? Font.DemiBold : Font.Medium
                                             color: changesTab.checked ? Format.fg(theme) : win.muted
                                         }
                                         Pill {
@@ -394,25 +404,13 @@ ApplicationWindow {
                                     }
                                 }
                             }
-                            TabButton {
+                            ViewTab {
                                 id: historyTab
-                                height: 38
-                                focusPolicy: Qt.NoFocus
-                                background: Rectangle {
-                                    color: historyTab.hovered && !historyTab.checked ? Format.hover(theme) : "transparent"
-                                    Rectangle {
-                                        visible: historyTab.checked
-                                        anchors.bottom: parent.bottom
-                                        width: parent.width
-                                        height: 2
-                                        color: theme.accent
-                                    }
-                                }
                                 contentItem: Label {
                                     textFormat: Text.PlainText
                                     text: qsTr("History")
-                                    font.pixelSize: 13
-                                    font.bold: historyTab.checked
+                                    font.pixelSize: 14
+                                    font.weight: historyTab.checked ? Font.DemiBold : Font.Medium
                                     color: historyTab.checked ? Format.fg(theme) : win.muted
                                     horizontalAlignment: Text.AlignHCenter
                                     verticalAlignment: Text.AlignVCenter
@@ -438,8 +436,10 @@ ApplicationWindow {
                 // Right: the selected file's diff, the selected stash, or the
                 // selected commit.
                 StackLayout {
+                    id: detail
                     SplitView.fillWidth: true
-                    SplitView.minimumWidth: 360
+                    SplitView.minimumWidth: currentIndex === 0 ? 360
+                        : Math.min(commitPane.preferredMinimumWidth, mainSplit.width - leftPane.SplitView.minimumWidth - 1)
                     currentIndex: win.tab === 1 ? 1 : backend.selectedStash >= 0 ? 2 : 0
 
                     Item {
@@ -488,8 +488,8 @@ ApplicationWindow {
                                 Layout.topMargin: 18
                                 horizontalAlignment: Text.AlignHCenter
                                 text: noChanges.noRepo ? qsTr("Pick a repository to start") : qsTr("No local changes")
-                                font.pixelSize: 17
-                                font.bold: true
+                                font.pixelSize: 19
+                                font.weight: Font.DemiBold
                                 color: Format.fg(theme)
                                 wrapMode: Text.Wrap
                             }
@@ -500,7 +500,7 @@ ApplicationWindow {
                                 horizontalAlignment: Text.AlignHCenter
                                 visible: !noChanges.noRepo
                                 wrapMode: Text.Wrap
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                                 lineHeight: 1.15
                                 color: win.muted
                                 text: win.remoteAction === "push" ? qsTr("You have %Ln commits that %1 doesn't have yet.", "", backend.ahead).arg(backend.remote)
@@ -616,7 +616,7 @@ ApplicationWindow {
                             visible: text !== ""
                             text: win.hint(backend.error)
                             font.bold: true
-                            font.pixelSize: 13
+                            font.pixelSize: 14
                             color: Format.fg(theme)
                             wrapMode: Text.Wrap
                         }
@@ -650,6 +650,7 @@ ApplicationWindow {
     }
 
     RepositoryPopup {
+        parent: workspace
         id: repositories
         objectName: "repositories"
         mainPath: win.mainPath
@@ -660,6 +661,7 @@ ApplicationWindow {
     }
 
     WorktreePopup {
+        parent: workspace
         id: worktreeList
         objectName: "worktrees"
         worktrees: win.worktrees
@@ -669,6 +671,7 @@ ApplicationWindow {
     }
 
     BranchPopup {
+        parent: workspace
         id: branches
         objectName: "branches"
         x: win.dropX(branchButton, width)
@@ -683,6 +686,7 @@ ApplicationWindow {
         objectName: "newBranch"
         anchors.centerIn: Overlay.overlay
         modal: true
+        Overlay.modal: Rectangle { color: Format.scrim(theme) }
         title: qsTr("New branch")
         Material.roundedScale: theme.radius
         background: PopupFrame {}
@@ -734,6 +738,7 @@ ApplicationWindow {
     }
 
     SettingsDialog {
+        parent: workspace
         id: settings
         objectName: "settings"
         anchors.centerIn: Overlay.overlay
@@ -744,6 +749,7 @@ ApplicationWindow {
     // Asks for a folder to search while there is none: on the first run, and
     // once Settings closes after the last one was removed.
     WelcomeDialog {
+        parent: workspace
         id: welcome
         objectName: "welcome"
         anchors.centerIn: Overlay.overlay
@@ -770,6 +776,7 @@ ApplicationWindow {
         anchors.centerIn: Overlay.overlay
         width: Math.min(460, win.width - 48)
         modal: true
+        Overlay.modal: Rectangle { color: Format.scrim(theme) }
         focus: true
         Material.roundedScale: theme.radius
         background: PopupFrame {}
@@ -810,12 +817,13 @@ ApplicationWindow {
         objectName: "help"
         anchors.centerIn: Overlay.overlay
         modal: true
+        Overlay.modal: Rectangle { color: Format.scrim(theme) }
         focus: true
-        padding: 24
+        padding: win.height < 650 ? 16 : 24
         background: PopupFrame {}
 
         ColumnLayout {
-            spacing: 8
+            spacing: Math.min(8, Math.max(2, Math.floor((win.height - 480) / 17)))
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
@@ -870,7 +878,7 @@ ApplicationWindow {
                     Label {
                         textFormat: Text.PlainText
                         text: modelData.action
-                        font.pixelSize: 13
+                        font.pixelSize: 14
                         color: Format.fg(theme)
                     }
                 }

@@ -1,53 +1,43 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Layouts
 import "Format.js" as Format
 
 // One of the toolbar segments across the top: an icon, a small caption above
 // a bold value, and a caret when it opens a list.
-Rectangle {
+Item {
     id: root
-    property string glyph
+    property string iconName
     property string caption
     property string value
     property bool dropdown: true
     property bool open: false
-    property bool busy: false
     property int ahead: 0
     property int behind: 0
     signal clicked()
 
-    implicitHeight: 54
-    color: open ? theme.background
-         : area.containsMouse ? Format.hover(theme)
-         : "transparent"
+    implicitHeight: 62
 
-    Behavior on color { ColorAnimation { duration: 110 } }
-
-    // Crisp bottom accent bar while this segment's dropdown is open.
+    // Blending a translucent hover color into an opaque open color creates a
+    // bright intermediate frame. Keep one tint throughout the click.
     Rectangle {
-        visible: root.open
-        anchors.bottom: parent.bottom
-        anchors.left: parent.left
-        anchors.right: parent.right
-        height: 2
-        color: theme.accent
+        anchors.fill: parent
+        color: Format.hover(theme)
+        opacity: root.open || area.containsMouse ? 1 : 0
+        Behavior on opacity { NumberAnimation { duration: 100 } }
     }
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 16
-        anchors.rightMargin: 16
-        spacing: 12
+        anchors.leftMargin: root.width < 180 ? 8 : root.width < 220 ? 12 : 18
+        anchors.rightMargin: root.width < 180 ? 6 : root.width < 220 ? 10 : 16
+        spacing: root.width < 180 ? 5 : root.width < 220 ? 8 : 12
         opacity: root.enabled ? 1.0 : 0.45
 
-        Label {
-            textFormat: Text.PlainText
-            text: root.glyph
-            font.family: "JetBrainsMono Nerd Font"
-            font.pixelSize: 17
-            color: root.open || root.busy ? theme.accent : Format.muted(theme)
+        UiIcon {
+            name: root.iconName
+            size: 19
+            color: theme.accent
             Layout.alignment: Qt.AlignVCenter
         }
         ColumnLayout {
@@ -57,7 +47,7 @@ Rectangle {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 text: root.caption
-                font.pixelSize: 11
+                font.pixelSize: 12
                 color: Format.muted(theme)
                 elide: Text.ElideRight
             }
@@ -68,8 +58,8 @@ Rectangle {
                     textFormat: Text.PlainText
                     Layout.fillWidth: true
                     text: root.value
-                    font.pixelSize: 13
-                    font.bold: true
+                    font.pixelSize: root.width < 180 ? 14 : 15
+                    font.weight: Font.DemiBold
                     color: Format.fg(theme)
                     elide: Text.ElideRight
                 }
@@ -85,11 +75,11 @@ Rectangle {
                 }
             }
         }
-        Label {
-            textFormat: Text.PlainText
+        UiIcon {
             visible: root.dropdown
-            text: root.open ? "▴" : "▾"
-            font.pixelSize: 11
+            name: "chevron"
+            rotation: root.open ? 180 : 0
+            size: 16
             color: root.open ? theme.accent : Format.muted(theme)
             Layout.alignment: Qt.AlignVCenter
         }

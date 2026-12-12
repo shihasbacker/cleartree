@@ -38,7 +38,6 @@ Item {
     readonly property color muted: Format.muted(theme)
     readonly property color subtle: Format.subtle(theme)
     readonly property color line: Format.border(theme)
-    readonly property int slash: path.lastIndexOf("/")
 
     ColumnLayout {
         anchors.fill: parent
@@ -47,7 +46,7 @@ Item {
         // The file's name, how it changed, and how many lines came and went.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 38
+            Layout.preferredHeight: 46
             visible: root.path !== ""
             color: Format.panel(theme)
 
@@ -68,28 +67,14 @@ Item {
                     elide: Text.ElideMiddle
                     color: Format.fg(theme)
                     font.family: "monospace"
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                 }
-                Row {
+                FilePath {
                     Layout.fillWidth: true
                     visible: root.oldPath === ""
-                    clip: true
-                    Label {
-                        textFormat: Text.PlainText
-                        visible: root.slash >= 0
-                        text: root.slash >= 0 ? root.path.substring(0, root.slash + 1) : ""
-                        color: root.muted
-                        font.family: "monospace"
-                        font.pixelSize: 12
-                    }
-                    Label {
-                        textFormat: Text.PlainText
-                        text: root.path.substring(root.slash + 1)
-                        color: Format.fg(theme)
-                        font.family: "monospace"
-                        font.pixelSize: 12
-                        font.bold: true
-                    }
+                    path: root.path
+                    emphasized: true
+                    monospace: true
                 }
                 Label {
                     textFormat: Text.PlainText
@@ -97,7 +82,7 @@ Item {
                     text: "+" + root.added
                     color: root.addedColor
                     font.family: "monospace"
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     font.bold: true
                 }
                 Label {
@@ -106,11 +91,11 @@ Item {
                     text: "−" + root.removed
                     color: root.removedColor
                     font.family: "monospace"
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     font.bold: true
                 }
                 Row {
-                    visible: root.totalChanged > 0
+                    visible: root.totalChanged > 0 && root.width >= 480
                     spacing: 2
                     Repeater {
                         model: 5
@@ -148,7 +133,7 @@ Item {
                 verticalAlignment: Text.AlignVCenter
                 text: qsTr("This diff is long, so only its first %L1 lines are shown.").arg(4000)
                 color: root.muted
-                font.pixelSize: 12
+                font.pixelSize: 13
                 wrapMode: Text.Wrap
             }
             Rectangle {
@@ -179,8 +164,8 @@ Item {
                 readonly property bool isDel: kind === "-"
                 readonly property bool isHunk: kind === "h"
                 width: ListView.view.width
-                height: isHunk ? Math.max(26, content.implicitHeight + 8)
-                               : Math.max(21, content.implicitHeight + 3)
+                height: isHunk ? Math.max(30, content.implicitHeight + 10)
+                               : Math.max(24, content.implicitHeight + 4)
                 color: isAdd ? Format.tint(root.addedColor, theme.light ? 0.14 : 0.11)
                      : isDel ? Format.tint(root.removedColor, theme.light ? 0.14 : 0.11)
                      : isHunk ? Format.tint(root.hunkColor, theme.light ? 0.11 : 0.12)
@@ -205,11 +190,11 @@ Item {
                 // Dual-tone line-number gutter, slightly richer on +/- and hunk rows.
                 Rectangle {
                     id: gutter
-                    width: 88
+                    width: root.width < 500 ? 72 : 88
                     height: parent.height
-                    color: diffRow.isAdd ? Format.tint(root.addedColor, theme.light ? 0.24 : 0.20)
-                         : diffRow.isDel ? Format.tint(root.removedColor, theme.light ? 0.24 : 0.20)
-                         : diffRow.isHunk ? Format.tint(root.hunkColor, theme.light ? 0.20 : 0.22)
+                    color: diffRow.isAdd ? Format.tint(root.addedColor, theme.light ? 0.16 : 0.14)
+                         : diffRow.isDel ? Format.tint(root.removedColor, theme.light ? 0.16 : 0.14)
+                         : diffRow.isHunk ? Format.tint(root.hunkColor, theme.light ? 0.15 : 0.16)
                          : Format.tint(theme.foreground, theme.light ? 0.025 : 0.02)
 
                     // Hunk marker in the gutter instead of empty numbers.
@@ -227,27 +212,25 @@ Item {
                         height: parent.height
                         Label {
                             textFormat: Text.PlainText
-                            width: 44
+                            width: gutter.width / 2
                             rightPadding: 8
-                            topPadding: 2
+                            topPadding: 3
                             horizontalAlignment: Text.AlignRight
                             text: diffRow.modelData.o > 0 ? diffRow.modelData.o : ""
                             color: diffRow.isDel ? root.removedColor : root.subtle
-                            opacity: diffRow.isDel ? 0.85 : 0.78
                             font.family: "monospace"
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                         }
                         Label {
                             textFormat: Text.PlainText
-                            width: 44
+                            width: gutter.width / 2
                             rightPadding: 8
-                            topPadding: 2
+                            topPadding: 3
                             horizontalAlignment: Text.AlignRight
                             text: diffRow.modelData.n > 0 ? diffRow.modelData.n : ""
                             color: diffRow.isAdd ? root.addedColor : root.subtle
-                            opacity: diffRow.isAdd ? 0.85 : 0.78
                             font.family: "monospace"
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                         }
                     }
                     // Vertical hairline separating line numbers from code.
@@ -267,12 +250,12 @@ Item {
                     textFormat: Text.PlainText
                     anchors.left: gutter.right
                     width: 22
-                    topPadding: 1
+                    topPadding: 2
                     horizontalAlignment: Text.AlignHCenter
                     text: diffRow.isHunk || diffRow.kind === "\\" ? "" : diffRow.kind
                     color: diffRow.isAdd ? root.addedColor : diffRow.isDel ? root.removedColor : root.subtle
                     font.family: "monospace"
-                    font.pixelSize: 13
+                    font.pixelSize: 14
                     font.bold: diffRow.isAdd || diffRow.isDel
                 }
                 Text {
@@ -281,7 +264,7 @@ Item {
                     anchors.right: parent.right
                     anchors.rightMargin: 14
                     anchors.verticalCenter: diffRow.isHunk ? parent.verticalCenter : undefined
-                    topPadding: diffRow.isHunk ? 0 : 1
+                    topPadding: diffRow.isHunk ? 0 : 2
                     text: diffRow.modelData.t
                     textFormat: Text.PlainText
                     wrapMode: Text.Wrap
@@ -289,7 +272,7 @@ Item {
                          : diffRow.kind === "\\" ? root.muted
                          : Format.fg(theme)
                     font.family: "monospace"
-                    font.pixelSize: diffRow.isHunk ? 12 : 13
+                    font.pixelSize: diffRow.isHunk ? 13 : 14
                 }
             }
         }

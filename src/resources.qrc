@@ -18,12 +18,15 @@
         <file alias="Avatar.qml">Avatar.qml</file>
         <file alias="PopupFrame.qml">PopupFrame.qml</file>
         <file alias="FileRow.qml">FileRow.qml</file>
+        <file alias="FilePath.qml">FilePath.qml</file>
+        <file alias="UiIcon.qml">UiIcon.qml</file>
         <file alias="PaneHandle.qml">PaneHandle.qml</file>
         <file alias="SettingsDialog.qml">SettingsDialog.qml</file>
         <file alias="FolderAdder.qml">FolderAdder.qml</file>
         <file alias="AppearanceSwitch.qml">AppearanceSwitch.qml</file>
         <file alias="SegmentedSwitch.qml">SegmentedSwitch.qml</file>
         <file alias="FolderSource.qml">FolderSource.qml</file>
+        <file alias="FolderScroll.qml">FolderScroll.qml</file>
         <file alias="CloneAdder.qml">CloneAdder.qml</file>
         <file alias="WelcomeDialog.qml">WelcomeDialog.qml</file>
         <file alias="cleartree.svg">../share/cleartree.svg</file>

@@ -5,9 +5,9 @@ SegmentedSwitch {
     prefix: "appearance-"
     current: theme.mode
     options: [
-        { value: "system", glyph: "", label: qsTr("System") },
-        { value: "light", glyph: "", label: qsTr("Light") },
-        { value: "dark", glyph: "", label: qsTr("Dark") }
+        { value: "system", label: qsTr("System") },
+        { value: "light", label: qsTr("Light") },
+        { value: "dark", label: qsTr("Dark") }
     ]
     onPicked: value => theme.mode = value
 }

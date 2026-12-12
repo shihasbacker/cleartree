@@ -14,79 +14,87 @@ Popup {
     padding: 28
     // Nothing to show until a folder is picked, so it stays until then.
     closePolicy: Popup.NoAutoClose
-    background: PopupFrame {}
+    background: PopupFrame { backdrop: root.parent }
+    Overlay.modal: Rectangle { color: Format.scrim(theme) }
+    height: Math.min(implicitHeight, parent.height - 24)
     readonly property color muted: Format.muted(theme)
     readonly property bool rightToLeft: Qt.application.layoutDirection === Qt.RightToLeft
 
-    onOpened: source.reset()
+    onOpened: {
+        source.reset()
+        scroll.contentY = 0
+    }
 
-    ColumnLayout {
-        width: root.availableWidth
-        spacing: 14
-        LayoutMirroring.enabled: root.rightToLeft
-        LayoutMirroring.childrenInherit: true
+    contentItem: FolderScroll {
+        id: scroll
+        form: source
 
-        Rectangle {
-            Layout.alignment: Qt.AlignHCenter
-            implicitWidth: 56
-            implicitHeight: 56
-            radius: 28
-            color: Format.tint(theme.accent, theme.light ? 0.14 : 0.18)
-            Label {
-                textFormat: Text.PlainText
-                anchors.centerIn: parent
-                text: ""
-                font.family: "JetBrainsMono Nerd Font"
-                font.pixelSize: 24
-                color: theme.accent
+        ColumnLayout {
+            width: scroll.width
+            spacing: 14
+            LayoutMirroring.enabled: root.rightToLeft
+            LayoutMirroring.childrenInherit: true
+
+            Rectangle {
+                Layout.alignment: Qt.AlignHCenter
+                implicitWidth: 56
+                implicitHeight: 56
+                radius: 28
+                color: Format.tint(theme.accent, theme.light ? 0.14 : 0.18)
+                UiIcon {
+                    anchors.centerIn: parent
+                    name: "folder"
+                    size: 26
+                    color: theme.accent
+                }
             }
-        }
-        Label {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignHCenter
-            text: qsTr("Welcome to Cleartree")
-            font.pixelSize: 20
-            font.bold: true
-            color: Format.fg(theme)
-        }
-        Label {
-            textFormat: Text.PlainText
-            Layout.fillWidth: true
-            horizontalAlignment: Text.AlignHCenter
-            text: qsTr("Pick a folder that holds your git repositories, or clone one from its URL. Cleartree lists the ones on GitHub, and can show the others too. You can add more folders later in Settings.")
-            wrapMode: Text.Wrap
-            font.pixelSize: 13
-            lineHeight: 1.25
-            color: root.muted
-        }
-        Item { implicitHeight: 2 }
-        FolderSource {
-            id: source
-            Layout.fillWidth: true
-            primary: true
-        }
-
-        // The look can be chosen right away; Settings has it too.
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.topMargin: 6
-            implicitHeight: 1
-            color: Format.borderSubtle(theme)
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: 2
-            spacing: 12
             Label {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
-                text: qsTr("Appearance")
-                font.pixelSize: 12
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("Welcome to Cleartree")
+                font.pixelSize: 20
+                font.weight: Font.DemiBold
+                color: Format.fg(theme)
+            }
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: qsTr("Pick a folder that holds your git repositories, or clone one from its URL. Cleartree lists the ones on GitHub, and can show the others too. You can add more folders later in Settings.")
+                wrapMode: Text.Wrap
+                font.pixelSize: 13
+                lineHeight: 1.25
                 color: root.muted
             }
-            AppearanceSwitch {
-                compact: true
+            Item { implicitHeight: 2 }
+            FolderSource {
+                id: source
+                Layout.fillWidth: true
+                primary: true
+            }
+
+            // The look can be chosen right away; Settings has it too.
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.topMargin: 6
+                implicitHeight: 1
+                color: Format.borderSubtle(theme)
+            }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 2
+                spacing: 12
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: qsTr("Appearance")
+                    font.pixelSize: 12
+                    color: root.muted
+                }
+                AppearanceSwitch {
+                    compact: true
+                }
             }
         }
     }

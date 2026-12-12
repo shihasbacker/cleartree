@@ -35,7 +35,7 @@ Popup {
     }
 
     implicitHeight: Math.min(list.contentHeight + 52, 480)
-    background: PopupFrame {}
+    background: PopupFrame { backdrop: root.parent }
 
     ColumnLayout {
         anchors.fill: parent
@@ -49,7 +49,7 @@ Popup {
             Layout.fillWidth: true
             leftPadding: 4
             text: qsTr("Worktrees").toUpperCase()
-            font.pixelSize: 10
+            font.pixelSize: 11
             font.bold: true
             font.letterSpacing: 0.6
             color: root.muted
@@ -76,7 +76,7 @@ Popup {
                 readonly property bool open: modelData.path === backend.currentPath
                 width: ListView.view.width
                 height: 48
-                radius: Math.min(5, theme.radius)
+                radius: 5
                 color: index === root.highlighted ? Format.selected(theme) : "transparent"
 
                 Rectangle {
@@ -92,11 +92,9 @@ Popup {
                     anchors.leftMargin: 12
                     anchors.rightMargin: 10
                     spacing: 10
-                    Label {
-                        textFormat: Text.PlainText
-                        text: row.modelData.worktree ? "" : ""
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 15
+                    UiIcon {
+                        name: row.modelData.worktree ? "branch" : "repository"
+                        size: 17
                         color: row.open ? theme.accent : root.muted
                     }
                     ColumnLayout {
@@ -106,8 +104,8 @@ Popup {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: row.modelData.worktree ? row.modelData.name : qsTr("Main worktree")
-                            font.bold: row.open
-                            font.pixelSize: 13
+                            font.weight: row.open ? Font.DemiBold : Font.Normal
+                            font.pixelSize: 14
                             color: row.open || row.index === root.highlighted ? Format.fg(theme) : theme.foreground
                             elide: Text.ElideRight
                         }

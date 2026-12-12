@@ -42,7 +42,7 @@ Item {
         // Tick or untick everything at once.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 35
+            Layout.preferredHeight: 38
             color: Format.panel(theme)
             visible: backend.changes.length > 0
 
@@ -62,7 +62,7 @@ Item {
                     Layout.fillWidth: true
                     text: qsTr("%Ln changed files", "", backend.changes.length)
                     color: root.muted
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     font.weight: Font.Medium
                     elide: Text.ElideRight
                 }
@@ -179,7 +179,7 @@ Item {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
                             text: qsTr("Stashed changes")
-                            font.pixelSize: 13
+                            font.pixelSize: 14
                             font.bold: true
                             elide: Text.ElideRight
                         }
@@ -254,7 +254,7 @@ Item {
                                 textFormat: Text.PlainText
                                 Layout.fillWidth: true
                                 text: stashRow.modelData.message || qsTr("Stashed changes")
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                                 font.bold: stashRow.selected
                                 elide: Text.ElideRight
                             }
@@ -263,7 +263,7 @@ Item {
                                 Layout.fillWidth: true
                                 text: qsTr("%1 · %2").arg(stashRow.modelData.branch)
                                                      .arg(Format.relative(stashRow.modelData.time, root.now, translator.language))
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                                 color: root.muted
                                 elide: Text.ElideRight
                             }
@@ -320,11 +320,11 @@ Item {
                                 id: summary
                                 objectName: "summary"
                                 Layout.fillWidth: true
-                                implicitHeight: 38
+                                implicitHeight: 40
                                 leftPadding: 11
                                 rightPadding: 6
                                 placeholderText: qsTr("Summary (required)")
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                                 font.weight: summary.length > 0 ? Font.DemiBold : Font.Normal
                                 color: Format.fg(theme)
                                 placeholderTextColor: Format.subtle(theme)
@@ -342,7 +342,7 @@ Item {
                                 Layout.rightMargin: 11
                                 visible: summary.length >= 50
                                 text: 72 - summary.length
-                                font.pixelSize: 11
+                                font.pixelSize: 12
                                 font.bold: summary.length > 72
                                 color: summary.length > 72 ? (theme.colors.red || "#f7768e") : Format.subtle(theme)
                             }
@@ -365,7 +365,7 @@ Item {
                                 objectName: "description"
                                 placeholderText: qsTr("Description")
                                 wrapMode: TextEdit.Wrap
-                                font.pixelSize: 13
+                                font.pixelSize: 14
                                 leftPadding: 11
                                 rightPadding: 11
                                 topPadding: 9
@@ -390,7 +390,9 @@ Item {
                     id: commitButton
                     objectName: "commitButton"
                     Layout.fillWidth: true
-                    Layout.preferredHeight: 36
+                    Layout.preferredHeight: 38
+                    topInset: 0
+                    bottomInset: 0
                     highlighted: true
                     enabled: root.canCommit
                     focusPolicy: Qt.NoFocus
@@ -405,15 +407,15 @@ Item {
                     onClicked: root.commit()
                     background: Rectangle {
                         radius: Math.min(8, theme.radius)
-                        color: !commitButton.enabled ? "transparent"
+                        color: !commitButton.enabled ? Format.tint(theme.accent, 0.06)
                              : commitButton.down ? Qt.darker(theme.accent, 1.12)
                              : commitButton.hovered ? Qt.lighter(theme.accent, 1.08)
                              : theme.accent
                         border.width: commitButton.enabled ? 0 : 1
                         border.color: Format.border(theme)
-                        Behavior on color { ColorAnimation { duration: 100 } }
                     }
                     contentItem: Item {
+                        id: commitLabel
                         readonly property color color: commitButton.enabled ? theme.accentForeground : Format.subtle(theme)
                         Row {
                             anchors.centerIn: parent
@@ -423,17 +425,17 @@ Item {
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: ""
                                 font.family: "JetBrainsMono Nerd Font"
-                                font.pixelSize: 13
-                                color: parent.parent.color
+                                font.pixelSize: 14
+                                color: commitLabel.color
                             }
                             Label {
                                 textFormat: Text.PlainText
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: Math.min(implicitWidth, commitButton.availableWidth - 2 * (keyHint.visible ? keyHint.width + 8 : 0) - 24)
                                 text: commitButton.text
-                                font.pixelSize: 13
-                                font.bold: true
-                                color: parent.parent.color
+                                font.pixelSize: 14
+                                font.weight: Font.DemiBold
+                                color: commitLabel.color
                                 elide: Text.ElideMiddle
                             }
                         }
@@ -445,7 +447,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: commitButton.enabled && commitButton.availableWidth > 250
                             text: "Ctrl ↵"
-                            font.pixelSize: 11
+                            font.pixelSize: 12
                             color: Format.tint(theme.accentForeground, 0.7)
                         }
                     }
@@ -458,7 +460,7 @@ Item {
     Menu {
         id: allMenu
         objectName: "changesMenu"
-        Material.roundedScale: theme.radius
+        Material.roundedScale: Material.MediumScale
         MenuItem {
             text: qsTr("Stash all changes")
             enabled: backend.changes.length > 0 && backend.busy === ""
@@ -477,7 +479,7 @@ Item {
         objectName: "fileMenu"
         property int index: -1
         property string path
-        Material.roundedScale: theme.radius
+        Material.roundedScale: Material.MediumScale
         MenuItem {
             text: qsTr("Discard changes…")
             enabled: backend.busy === ""
@@ -503,7 +505,7 @@ Item {
     Menu {
         id: stashMenu
         property int index: -1
-        Material.roundedScale: theme.radius
+        Material.roundedScale: Material.MediumScale
         MenuItem {
             text: qsTr("Restore")
             enabled: backend.busy === ""

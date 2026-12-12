@@ -8,6 +8,8 @@ import "Format.js" as Format
 // and details, the files it touched, and the diff of the chosen one.
 Item {
     id: root
+    readonly property int preferredDiffWidth: 360
+    readonly property int preferredMinimumWidth: fileList.SplitView.minimumWidth + 1 + preferredDiffWidth
     property alias files: fileList
     property alias split: fileSplit
     property double now: Date.now()
@@ -51,8 +53,8 @@ Item {
                     objectName: root.stash ? "stashSummary" : "commitSummary"
                     Layout.fillWidth: true
                     text: root.stash ? (root.info.message || qsTr("Stashed changes")) : (root.info.summary || "")
-                    font.pixelSize: 16
-                    font.bold: true
+                    font.pixelSize: 17
+                    font.weight: Font.DemiBold
                     color: Format.fg(theme)
                     wrapMode: Text.Wrap
                     maximumLineCount: 2
@@ -67,7 +69,7 @@ Item {
                     maximumLineCount: 5
                     elide: Text.ElideRight
                     color: Format.mix(theme.background, theme.foreground, 0.80)
-                    font.pixelSize: 13
+                    font.pixelSize: 14
                     lineHeight: 1.35
                 }
                 RowLayout {
@@ -98,21 +100,23 @@ Item {
                     }
                     Label {
                         textFormat: Text.PlainText
+                        Layout.maximumWidth: root.width * 0.32
+                        elide: Text.ElideRight
                         text: root.stash ? qsTr("From %1").arg(root.info.branch || "") : (root.info.author || "")
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         font.weight: Font.DemiBold
                         color: Format.fg(theme)
                     }
                     Label {
                         textFormat: Text.PlainText
                         text: "·"
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         color: Format.subtle(theme)
                     }
                     Label {
                         textFormat: Text.PlainText
                         text: Format.relative(root.info.time, root.now, translator.language)
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         color: root.muted
                         elide: Text.ElideRight
                         Layout.maximumWidth: 180
@@ -183,7 +187,7 @@ Item {
                         contentItem: Label {
                             textFormat: Text.PlainText
                             text: restoreButton.text
-                            font.pixelSize: 13
+                            font.pixelSize: 14
                             font.bold: true
                             color: theme.accentForeground
                             horizontalAlignment: Text.AlignHCenter
@@ -204,7 +208,7 @@ Item {
                         Layout.fillWidth: true
                         text: qsTr("Restoring brings these changes back into your files and removes the stash.")
                         color: root.muted
-                        font.pixelSize: 12
+                        font.pixelSize: 13
                         wrapMode: Text.Wrap
                     }
                 }
@@ -228,7 +232,8 @@ Item {
             ListView {
                 id: fileList
                 objectName: "commitFiles"
-                SplitView.preferredWidth: 280
+                implicitWidth: Math.round(Math.min(280, fileSplit.width * 0.31))
+                SplitView.maximumWidth: Math.max(SplitView.minimumWidth, fileSplit.width - root.preferredDiffWidth - 1)
                 SplitView.minimumWidth: 160
                 clip: true
                 model: root.fileEntries
@@ -247,6 +252,8 @@ Item {
                 }
             }
             DiffView {
+                id: diff
+                objectName: root.stash ? "stashDiff" : "commitDiff"
                 SplitView.fillWidth: true
                 SplitView.minimumWidth: 240
                 readonly property var file: root.fileEntries[root.selectedFile]

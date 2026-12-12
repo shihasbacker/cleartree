@@ -31,7 +31,7 @@ Item {
                                             .filter(ref => ref.startsWith("tag: "))
                                             .map(ref => ref.substring(5))
             width: ListView.view.width
-            height: 54
+            height: 62
             color: selected ? Format.selected(theme)
                  : area.containsMouse ? Format.hover(theme)
                  : "transparent"
@@ -71,7 +71,7 @@ Item {
                         Layout.fillWidth: true
                         text: row.modelData.summary
                         elide: Text.ElideRight
-                        font.pixelSize: 13
+                        font.pixelSize: 14
                         font.weight: row.selected ? Font.DemiBold : Font.Medium
                         color: row.selected ? Format.fg(theme) : theme.foreground
                     }
@@ -97,7 +97,7 @@ Item {
                         text: qsTr("%1 · %2").arg(row.modelData.author)
                                              .arg(Format.relative(row.modelData.time, root.now, translator.language))
                         elide: Text.ElideRight
-                        font.pixelSize: 11
+                        font.pixelSize: 12
                         color: root.muted
                     }
                     Repeater {
@@ -105,6 +105,7 @@ Item {
                         Pill {
                             required property string modelData
                             text: modelData
+                            Layout.maximumWidth: row.width / 4
                             tone: theme.colors.magenta || theme.accent
                         }
                     }

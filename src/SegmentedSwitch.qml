@@ -3,7 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "Format.js" as Format
 
-// A row of choices, one of them picked: each option is { value, glyph, label }.
+// A row of choices, one of them picked: each option is { value, label, optional icon }.
 // Each segment is named prefix + value, for the tests.
 Rectangle {
     id: root
@@ -15,8 +15,8 @@ Rectangle {
     signal picked(string value)
 
     implicitWidth: compact ? 300 : 360
-    implicitHeight: compact ? 32 : 36
-    radius: Math.min(8, theme.radius)
+    implicitHeight: compact ? 34 : 40
+    radius: 7
     color: Format.inputBg(theme)
     border.width: 1
     border.color: Format.inputBorder(theme)
@@ -34,31 +34,29 @@ Rectangle {
                 readonly property bool chosen: root.current === modelData.value
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                radius: Math.max(0, Math.min(6, theme.radius - 2))
-                color: chosen ? theme.background
-                     : segmentArea.containsMouse ? Format.hover(theme) : "transparent"
+                radius: 4
+                color: chosen ? Format.mix(theme.background, theme.accent, 0.07)
+                     : segmentArea.containsMouse ? Format.mix(Format.inputBg(theme), theme.foreground, 0.05) : Format.inputBg(theme)
                 border.width: chosen ? 1 : 0
-                border.color: Format.inputBorder(theme)
+                border.color: Format.tint(theme.accent, 0.30)
 
                 Behavior on color { ColorAnimation { duration: 110 } }
 
                 Row {
                     anchors.centerIn: parent
                     spacing: root.compact ? 6 : 7
-                    Label {
-                        textFormat: Text.PlainText
+                    UiIcon {
                         anchors.verticalCenter: parent.verticalCenter
-                        text: segment.modelData.glyph
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: root.compact ? 12 : 13
+                        name: segment.modelData.icon || segment.modelData.value
+                        size: root.compact ? 16 : 18
                         color: segment.chosen ? theme.accent : Format.muted(theme)
                     }
                     Label {
                         textFormat: Text.PlainText
                         anchors.verticalCenter: parent.verticalCenter
                         text: segment.modelData.label
-                        font.pixelSize: root.compact ? 12 : 13
-                        font.bold: segment.chosen
+                        font.pixelSize: root.compact ? 13 : 14
+                        font.weight: segment.chosen ? Font.DemiBold : Font.Normal
                         color: segment.chosen ? Format.fg(theme) : Format.muted(theme)
                     }
                 }
