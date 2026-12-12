@@ -4,7 +4,7 @@ import "Format.js" as Format
 
 // One changed file in a list: an optional tick, the folder dimmed and the
 // file's own name in full, and how it changed.
-Rectangle {
+Item {
     id: root
     property string path
     property string status: "M"
@@ -16,16 +16,17 @@ Rectangle {
     // A right-click, for the row's menu.
     signal contextRequested()
 
-    implicitHeight: 36
-    color: selected ? Format.selected(theme)
-         : area.containsMouse ? Format.hover(theme)
-         : "transparent"
+    implicitHeight: 38
 
     Rectangle {
-        visible: root.selected
-        width: 3
-        height: parent.height
-        color: theme.accent
+        anchors.fill: parent
+        anchors.leftMargin: 6
+        anchors.rightMargin: 6
+        anchors.topMargin: 1
+        anchors.bottomMargin: 1
+        radius: 8
+        color: root.selected ? Format.selected(theme)
+             : area.containsMouse ? Format.hover(theme) : "transparent"
     }
     MouseArea {
         id: area
@@ -37,7 +38,7 @@ Rectangle {
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 14
-        anchors.rightMargin: 12
+        anchors.rightMargin: 14
         spacing: 10
 
         TickBox {

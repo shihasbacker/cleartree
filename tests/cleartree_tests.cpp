@@ -23,6 +23,7 @@
 
 #include "appicon.h"
 #include "backend.h"
+#include "diffhighlighter.h"
 #include "filepicker.h"
 #include "offline.h"
 #include "theme.h"
@@ -231,6 +232,7 @@ class CleartreeTests : public QObject {
 private slots:
     void initTestCase() {
         QQuickStyle::setStyle("Material");
+        qmlRegisterType<DiffHighlighter>("Cleartree", 1, 0, "DiffHighlighter");
         // The window keeps its layout through QSettings; never in the user's.
         QStandardPaths::setTestModeEnabled(true);
         // The tests' git never reads the user's own configuration, and
@@ -285,6 +287,45 @@ private slots:
         QCOMPARE(note, QString("binary"));
         Backend::parseDiff("diff --git a/x b/x\nold mode 100644\nnew mode 100755\n", &note);
         QCOMPARE(note, QString("empty"));
+    }
+
+    void diffHighlightsWordsWithinRelatedLines() {
+        QString note;
+        const auto rows = Backend::parseDiff(
+            "@@ -1,3 +1,5 @@\n"
+            "-width: 3\n-height: parent.height\n-area.hover ? old(color)\n"
+            "+width: 2\n+radius: 1\n+anchors.center: parent.center\n+height: 18\n+area.active ? new(color)\n",
+            &note);
+        const auto spans = [&](int row) { return rows.at(row).toMap().value("spans").toList(); };
+        QCOMPARE(rows.size(), 9);
+        QCOMPARE(spans(1), QVariantList({7, 1}));
+        QCOMPARE(spans(2), QVariantList({8, 13}));
+        QCOMPARE(spans(3), QVariantList({5, 5, 13, 3}));
+        QCOMPARE(spans(4), QVariantList({7, 1}));
+        QVERIFY(spans(5).isEmpty());
+        QVERIFY(spans(6).isEmpty()); // The word "parent" belongs to a different assignment.
+        QCOMPARE(spans(7), QVariantList({8, 2}));
+        QCOMPARE(spans(8), QVariantList({5, 6, 14, 3}));
+    }
+
+    void diffPreservesLiteralTextAndSkipsLargeReplacements() {
+        QString note;
+        const QString prefix = QStringLiteral("\t<img alt=\"🌿 café ");
+        const auto rows = Backend::parseDiff(
+            "@@ -1 +1 @@\n-" + prefix.toUtf8() + "old\">\n\\ No newline at end of file\n+"
+                + prefix.toUtf8() + "new\">\n", &note);
+        QCOMPARE(rows.size(), 4);
+        QCOMPARE(rows[1].toMap().value("t").toString(), prefix + "old\">");
+        for (int row : {1, 3})
+            QCOMPARE(rows[row].toMap().value("spans").toList(), QVariantList({int(prefix.size()), 3}));
+        QVERIFY(!rows[2].toMap().contains("spans"));
+
+        const QByteArray dense = QByteArray("x+").repeated(450);
+        const auto large = Backend::parseDiff("@@ -1 +1 @@\n-" + dense + "1\n+" + dense + "2\n", &note);
+        QCOMPARE(large.size(), 3);
+        QVERIFY(!large[1].toMap().contains("spans"));
+        QVERIFY(!large[2].toMap().contains("spans"));
+        QVERIFY(note.isEmpty());
     }
 
     void githubOwnersAreRead() {

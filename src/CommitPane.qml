@@ -217,6 +217,7 @@ Item {
             ListView {
                 id: fileList
                 objectName: "commitFiles"
+                topMargin: 4
                 implicitWidth: Math.round(Math.min(280, fileSplit.width * 0.31))
                 SplitView.maximumWidth: Math.max(SplitView.minimumWidth, fileSplit.width - root.preferredDiffWidth - 1)
                 SplitView.minimumWidth: 160

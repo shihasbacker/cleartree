@@ -84,6 +84,120 @@ QString clip(const QString &line) {
     return line.size() > maxLineLength ? line.left(maxLineLength) + QStringLiteral("…") : line;
 }
 
+// Find the highest scoring sequence of matches without reordering either
+// side. Use it first to align related lines, then to align their tokens.
+using Matches = QList<QPair<int, int>>;
+
+template<typename Similarity>
+Matches align(int n, int m, Similarity similarity) {
+    QList<int> scores((n + 1) * (m + 1), 0);
+    auto score = [&](int i, int j) -> int & { return scores[i * (m + 1) + j]; };
+    for (int i = n - 1; i >= 0; --i) {
+        for (int j = m - 1; j >= 0; --j) {
+            score(i, j) = std::max({score(i + 1, j), score(i, j + 1),
+                                    similarity(i, j) + score(i + 1, j + 1)});
+        }
+    }
+
+    Matches matches;
+    for (int i = 0, j = 0; i < n && j < m;) {
+        if (score(i, j) == score(i + 1, j))
+            ++i;
+        else if (score(i, j) == score(i, j + 1))
+            ++j;
+        else
+            matches.append({i++, j++});
+    }
+    return matches;
+}
+
+struct DiffWords {
+    int row;
+    QStringList tokens;
+    QList<int> offsets;
+    QSet<QString> identifiers;
+    QString firstIdentifier;
+};
+
+// Store start/length pairs in QString's UTF-16 units, as used by Qt's text
+// layout. Consecutive unmatched tokens share one background.
+void markSpans(QVariantList &lines, const DiffWords &words, const Matches &matches, bool removed) {
+    QVariantList spans;
+    int start = 0;
+    for (const auto &match : matches) {
+        const int index = removed ? match.first : match.second;
+        if (index > start)
+            spans << words.offsets[start] << words.offsets[index] - words.offsets[start];
+        start = index + 1;
+    }
+    if (!spans.isEmpty()) {
+        auto row = lines[words.row].toMap();
+        row.insert("spans", spans);
+        lines[words.row] = row;
+    }
+}
+
+void markChangedWords(QVariantList &lines, int first, int split, int end, int &remainingTokens) {
+    // Limit quadratic work on large rewrites and generated code. The normal
+    // red and green backgrounds still apply when we skip word comparisons.
+    if (split == end || end - first > 100 || remainingTokens <= 0)
+        return;
+
+    static const QRegularExpression word(R"([\p{L}\p{M}\p{N}_]+|\s+|\X)");
+    QList<DiffWords> old, now;
+    int budget = 768;
+    for (int i = first; i < end; ++i) {
+        const auto line = lines[i].toMap();
+        if (line.value("k") == "\\")
+            continue;
+        const QString text = line.value("t").toString();
+        DiffWords words;
+        words.row = i;
+        for (auto it = word.globalMatch(text); it.hasNext();) {
+            if (--budget < 0 || --remainingTokens < 0)
+                return;
+            const auto match = it.next();
+            const QString token = match.captured();
+            words.offsets.append(match.capturedStart());
+            words.tokens.append(token);
+            if (token.front().isLetterOrNumber() || token.front() == '_') {
+                if (words.identifiers.isEmpty())
+                    words.firstIdentifier = token;
+                words.identifiers.insert(token);
+            }
+        }
+        words.offsets.append(text.size());
+        if (!words.identifiers.isEmpty())
+            (i < split ? old : now).append(std::move(words));
+    }
+
+    // Ignore whitespace and punctuation when pairing lines. A matching
+    // leading identifier is a useful tie-breaker for assignments.
+    const auto pairs = align(old.size(), now.size(), [&](int i, int j) {
+        const auto &a = old[i].identifiers;
+        const auto &b = now[j].identifiers;
+        int shared = 0;
+        for (const auto &id : a)
+            shared += b.contains(id);
+        if (!shared)
+            return 0;
+        return int(100 * shared / (a.size() + b.size())) +
+               (old[i].firstIdentifier == now[j].firstIdentifier ? 10 : 0);
+    });
+    for (const auto &[i, j] : pairs) {
+        const auto &a = old[i];
+        const auto &b = now[j];
+        auto matches = align(a.tokens.size(), b.tokens.size(), [&](int x, int y) {
+            if (a.tokens[x] != b.tokens[y])
+                return 0;
+            return a.identifiers.contains(a.tokens[x]) ? 4 : 1;
+        });
+        matches.append({a.tokens.size(), b.tokens.size()}); // Include any trailing edit.
+        markSpans(lines, a, matches, true);
+        markSpans(lines, b, matches, false);
+    }
+}
+
 // When a worktree was last used: the newest of its HEAD, index and HEAD
 // log, which git touches on every checkout, commit, stage and pull.
 qint64 lastUsed(const QString &worktree) {
@@ -922,8 +1036,24 @@ QVariantList Backend::parseDiff(const QByteArray &output, QString *note) {
         }
         if (lines.size() >= maxDiffLines) {
             *note = "large";
-            return lines;
+            break;
         }
+    }
+    // A no-newline marker can sit between the two halves of a replacement.
+    int remainingTokens = 32000; // Bound work across all hunks in a single diff.
+    const auto kind = [&](int i) { return lines.at(i).toMap().value("k").toString(); };
+    for (int i = 0; i < lines.size();) {
+        if (kind(i) != "-") {
+            ++i;
+            continue;
+        }
+        const int first = i;
+        while (i < lines.size() && (kind(i) == "-" || kind(i) == "\\"))
+            ++i;
+        const int split = i;
+        while (i < lines.size() && (kind(i) == "+" || kind(i) == "\\"))
+            ++i;
+        markChangedWords(lines, first, split, i, remainingTokens);
     }
     if (lines.isEmpty())
         *note = "empty";

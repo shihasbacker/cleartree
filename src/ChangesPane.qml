@@ -42,7 +42,7 @@ Item {
         // Tick or untick everything at once.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 38
+            Layout.preferredHeight: 40
             color: Format.panel(theme)
             visible: backend.changes.length > 0
 
@@ -63,7 +63,7 @@ Item {
                     text: qsTr("%Ln changed files", "", backend.changes.length)
                     color: root.muted
                     font.pixelSize: 13
-                    font.weight: Font.Medium
+                    font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
                 Pill {
@@ -100,6 +100,7 @@ Item {
         ListView {
             id: files
             objectName: "changesList"
+            Layout.topMargin: 4
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true

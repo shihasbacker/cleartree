@@ -8,6 +8,7 @@ Item {
     required property string name
     property color color: theme.foreground
     property int size: 18
+    property real strokeWidth: 1.8
     implicitWidth: size
     implicitHeight: size
 
@@ -19,7 +20,7 @@ Item {
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
             strokeColor: icon.name === "git" ? "transparent" : icon.color
-            strokeWidth: icon.name === "git" ? -1 : 1.8
+            strokeWidth: icon.name === "git" ? -1 : icon.strokeWidth
             fillColor: icon.name === "git" ? icon.color : "transparent"
             fillRule: ShapePath.OddEvenFill
             capStyle: ShapePath.RoundCap
@@ -45,6 +46,8 @@ Item {
                     case "down": return "M12 3 V21 M5 14 L12 21 L19 14"
                     case "chevron": return "M6 9 L12 15 L18 9"
                     case "close": return "M6 6 L18 18 M18 6 L6 18"
+                    case "check": return "M4.5 12 L9.5 17 L19.5 6.5"
+                    case "minus": return "M5 12 H19"
                     default: return ""
                     }
                 }

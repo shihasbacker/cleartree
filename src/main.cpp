@@ -13,6 +13,7 @@
 
 #include "appicon.h"
 #include "backend.h"
+#include "diffhighlighter.h"
 #include "offline.h"
 #include "theme.h"
 #include "translator.h"
@@ -29,6 +30,7 @@ int main(int argc, char *argv[]) {
     app.setWindowIcon(QIcon::fromTheme("cleartree", QIcon(":/cleartree.svg")));
 
     QQuickStyle::setStyle("Material");
+    qmlRegisterType<DiffHighlighter>("Cleartree", 1, 0, "DiffHighlighter");
 
     // Installed before anything is translated, and every qsTr() binding is
     // re-evaluated when the Omarchy language changes.

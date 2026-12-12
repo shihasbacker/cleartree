@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Controls.Material
 import QtQuick.Layouts
+import Cleartree 1.0
 import "Format.js" as Format
 
 // A unified diff, as git printed it: old and new line numbers, added lines
@@ -32,6 +32,9 @@ Item {
                                    : added === 0 ? Math.min(5, removed)
                                    : Math.max(1, Math.min(5 - greenBlocks, Math.round(5 * removed / totalChanged)))
 
+    // Keep the number columns aligned even when a hunk crosses a power of ten.
+    readonly property int digits: String(lines.reduce((n, row) => Math.max(n, row.o, row.n), 0)).length
+    readonly property int gutterWidth: 2 * Math.max(width < 500 ? 33 : 40, digits * 8 + 10)
     readonly property color addedColor: theme.colors.green || "#9ece6a"
     readonly property color removedColor: theme.colors.red || "#f7768e"
     readonly property color hunkColor: theme.colors.blue || theme.accent
@@ -103,7 +106,7 @@ Item {
                             required property int index
                             width: 7
                             height: 7
-                            radius: Math.min(2, theme.radius)
+                            radius: 2
                             color: index < root.greenBlocks ? root.addedColor
                                  : index < root.greenBlocks + root.redBlocks ? root.removedColor
                                  : Format.border(theme)
@@ -164,11 +167,11 @@ Item {
                 readonly property bool isDel: kind === "-"
                 readonly property bool isHunk: kind === "h"
                 width: ListView.view.width
-                height: isHunk ? Math.max(30, content.implicitHeight + 10)
-                               : Math.max(24, content.implicitHeight + 4)
-                color: isAdd ? Format.tint(root.addedColor, theme.light ? 0.14 : 0.11)
-                     : isDel ? Format.tint(root.removedColor, theme.light ? 0.14 : 0.11)
-                     : isHunk ? Format.tint(root.hunkColor, theme.light ? 0.11 : 0.12)
+                height: isHunk ? Math.max(32, content.implicitHeight + 12)
+                               : Math.max(26, content.implicitHeight + 6)
+                color: isAdd ? Format.tint(root.addedColor, theme.light ? 0.095 : 0.075)
+                     : isDel ? Format.tint(root.removedColor, theme.light ? 0.095 : 0.075)
+                     : isHunk ? Format.tint(root.hunkColor, 0.085)
                      : "transparent"
 
                 // Subtle top/bottom hairline framing each hunk strip.
@@ -190,11 +193,11 @@ Item {
                 // Dual-tone line-number gutter, slightly richer on +/- and hunk rows.
                 Rectangle {
                     id: gutter
-                    width: root.width < 500 ? 72 : 88
+                    width: root.gutterWidth
                     height: parent.height
-                    color: diffRow.isAdd ? Format.tint(root.addedColor, theme.light ? 0.16 : 0.14)
-                         : diffRow.isDel ? Format.tint(root.removedColor, theme.light ? 0.16 : 0.14)
-                         : diffRow.isHunk ? Format.tint(root.hunkColor, theme.light ? 0.15 : 0.16)
+                    color: diffRow.isAdd ? Format.tint(root.addedColor, 0.10)
+                         : diffRow.isDel ? Format.tint(root.removedColor, 0.10)
+                         : diffRow.isHunk ? Format.tint(root.hunkColor, 0.09)
                          : Format.tint(theme.foreground, theme.light ? 0.025 : 0.02)
 
                     // Hunk marker in the gutter instead of empty numbers.
@@ -214,7 +217,7 @@ Item {
                             textFormat: Text.PlainText
                             width: gutter.width / 2
                             rightPadding: 8
-                            topPadding: 3
+                            topPadding: 5
                             horizontalAlignment: Text.AlignRight
                             text: diffRow.modelData.o > 0 ? diffRow.modelData.o : ""
                             color: diffRow.isDel ? root.removedColor : root.subtle
@@ -225,7 +228,7 @@ Item {
                             textFormat: Text.PlainText
                             width: gutter.width / 2
                             rightPadding: 8
-                            topPadding: 3
+                            topPadding: 5
                             horizontalAlignment: Text.AlignRight
                             text: diffRow.modelData.n > 0 ? diffRow.modelData.n : ""
                             color: diffRow.isAdd ? root.addedColor : root.subtle
@@ -249,30 +252,40 @@ Item {
                     id: sign
                     textFormat: Text.PlainText
                     anchors.left: gutter.right
-                    width: 22
-                    topPadding: 2
+                    width: 24
+                    topPadding: 3
                     horizontalAlignment: Text.AlignHCenter
-                    text: diffRow.isHunk || diffRow.kind === "\\" ? "" : diffRow.kind
+                    text: diffRow.isDel ? "−" : diffRow.isAdd ? "+" : ""
                     color: diffRow.isAdd ? root.addedColor : diffRow.isDel ? root.removedColor : root.subtle
                     font.family: "monospace"
                     font.pixelSize: 14
                     font.bold: diffRow.isAdd || diffRow.isDel
                 }
-                Text {
+                TextEdit {
                     id: content
+                    readOnly: true
+                    activeFocusOnPress: false
+                    selectByMouse: false
+                    activeFocusOnTab: false
                     anchors.left: sign.right
                     anchors.right: parent.right
                     anchors.rightMargin: 14
-                    anchors.verticalCenter: diffRow.isHunk ? parent.verticalCenter : undefined
-                    topPadding: diffRow.isHunk ? 0 : 2
+                    anchors.verticalCenter: parent.verticalCenter
                     text: diffRow.modelData.t
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
                     color: diffRow.isHunk ? Format.mix(root.hunkColor, theme.foreground, 0.45)
                          : diffRow.kind === "\\" ? root.muted
                          : Format.fg(theme)
                     font.family: "monospace"
-                    font.pixelSize: diffRow.isHunk ? 13 : 14
+                    font.pixelSize: diffRow.isHunk || root.width < 500 ? 13 : 14
+
+                    DiffHighlighter {
+                        target: diffRow.modelData.spans ? content.textDocument : null
+                        spans: diffRow.modelData.spans || []
+                        tint: Format.tint(diffRow.isAdd ? root.addedColor : root.removedColor,
+                                          theme.light ? 0.23 : 0.22)
+                    }
                 }
             }
         }

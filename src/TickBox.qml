@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Controls
 import "Format.js" as Format
 
 // A compact checkbox for dense lists. tick is 0 (off), 1 (on) or 2 (some).
@@ -10,7 +9,7 @@ Rectangle {
 
     implicitWidth: 16
     implicitHeight: 16
-    radius: Math.min(3, theme.radius)
+    radius: 4.5
     color: tick > 0 ? theme.accent
          : area.containsMouse ? Format.hover(theme)
          : Format.inputBg(theme)
@@ -22,14 +21,13 @@ Rectangle {
     Behavior on color { ColorAnimation { duration: 100 } }
     Behavior on border.color { ColorAnimation { duration: 100 } }
 
-    Label {
-        textFormat: Text.PlainText
+    UiIcon {
         anchors.centerIn: parent
         visible: root.tick > 0
-        text: root.tick === 2 ? "–" : "✓"
+        name: root.tick === 2 ? "minus" : "check"
+        size: 14
+        strokeWidth: 3
         color: theme.accentForeground
-        font.pixelSize: 12
-        font.bold: true
     }
     MouseArea {
         id: area
