@@ -19,6 +19,7 @@
 #include <QtConcurrent>
 #include <algorithm>
 #include <memory>
+#include <optional>
 
 namespace {
 
@@ -69,11 +70,11 @@ QStringList gitArguments(const QStringList &args) {
 
 // A repository's config can name a program to pass files through
 // (filter.<driver>.clean, smudge or process) and its .gitattributes can ask
-// for it on every file, so status and diff would run it. These find the
-// drivers a repository defines itself; the user's own, such as Git LFS's in
-// ~/.gitconfig, stay on.
-const QStringList filterQuery{"config", "--show-scope", "-z", "--name-only", "--get-regexp",
-                              "^filter\\..*\\.(clean|smudge|process|required)$"};
+// for it on every file, so status and diff would run it. This lists every
+// key, so filtersOff() can find the drivers a repository defines itself; the
+// user's own, such as Git LFS's in ~/.gitconfig, stay on. It matches the keys
+// itself, since git's --get-regexp skips a name that isn't valid UTF-8.
+const QStringList filterQuery{"config", "--show-scope", "-z", "--name-only", "--list"};
 
 bool readsFiles(const QStringList &args) {
     const QString command = commandOf(args);
@@ -82,15 +83,22 @@ bool readsFiles(const QStringList &args) {
 
 // Key and value pairs that switch those drivers off. They go to git through
 // the environment, since a driver's name can hold an "=", which -c would
-// split at.
-QStringList filtersOff(const QByteArray &config) {
+// split at. A name that isn't valid UTF-8 can't be passed that way, so then
+// there is no answer, and the files aren't read at all.
+std::optional<QStringList> filtersOff(const QByteArray &config) {
     QSet<QString> drivers;
     const QList<QByteArray> fields = config.split('\0');
     for (qsizetype i = 0; i + 1 < fields.size(); i += 2) {
-        if (fields[i] == "system" || fields[i] == "global")
+        const QByteArray &key = fields[i + 1];
+        if (fields[i] == "system" || fields[i] == "global" || !key.startsWith("filter."))
             continue;
-        const QString key = QString::fromUtf8(fields[i + 1]);
-        drivers.insert(key.mid(7, key.lastIndexOf('.') - 7));
+        const qsizetype dot = key.lastIndexOf('.');
+        if (dot <= 6 || !QList<QByteArray>{"clean", "smudge", "process", "required"}.contains(key.mid(dot + 1)))
+            continue;
+        const QString name = QString::fromUtf8(key.mid(7, dot - 7));
+        if (name.toUtf8() != key.mid(7, dot - 7))
+            return std::nullopt;
+        drivers.insert(name);
     }
     QStringList off;
     for (const QString &driver : std::as_const(drivers))
@@ -143,10 +151,12 @@ int runSync(const QString &repo, const QStringList &args, QByteArray *out) {
     QStringList config;
     if (readsFiles(args)) {
         QByteArray filters;
-        // 1 is no filters at all; anything else, and git would fail anyway.
-        if (const int code = runSync(repo, filterQuery, &filters); code != 0 && code != 1)
+        if (runSync(repo, filterQuery, &filters) != 0)
             return -1;
-        config = filtersOff(filters);
+        const auto off = filtersOff(filters);
+        if (!off)
+            return -1;
+        config = *off;
     }
     QProcess process;
     process.setWorkingDirectory(repo);
@@ -746,11 +756,11 @@ void Backend::cloneRepository(const QString &url, const QString &location, const
             errors->remove(0, errors->size() - 64000);
         const auto lines = QString::fromUtf8(chunk).split(QRegularExpression("[\\r\\n]"), Qt::SkipEmptyParts);
         for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
-            const QString line = it->trimmed();
+            const QString line = withoutCredentials(it->trimmed());
             if (line.isEmpty())
                 continue;
             if (line != m_cloneProgress) {
-                m_cloneProgress = withoutCredentials(line);
+                m_cloneProgress = line;
                 emit cloneProgressChanged();
             }
             break;
@@ -861,6 +871,7 @@ void Backend::openRepository(const QString &path) {
     emit historyQueryChanged();
     loadDraft({});
     m_currentPath = clean;
+    m_workTreeChecked = false;
     ++m_statusGeneration;
     m_branch.clear();
     m_head.clear();
@@ -991,6 +1002,29 @@ void Backend::refresh() {
         loadStatus();
 }
 
+// What the window knew about the open repository's files and branch, gone,
+// so nothing offers to act on them.
+void Backend::forgetStatus() {
+    m_branch.clear();
+    m_head.clear();
+    m_conflicts.clear();
+    m_operationPending = false;
+    m_undoableCommit.clear();
+    m_upstream.clear();
+    m_remote.clear();
+    m_detached = m_unborn = false;
+    m_ahead = m_behind = 0;
+    m_changes.clear();
+    m_selectedChange = -1;
+    m_selectedChangePath.clear();
+    m_diff.clear();
+    m_diffNote.clear();
+    emit statusChanged();
+    emit changesChanged();
+    emit selectedChangeChanged();
+    emit diffChanged();
+}
+
 void Backend::loadStatus() {
     const int generation = ++m_statusGeneration;
     const QString repo = m_currentPath;
@@ -1012,9 +1046,13 @@ void Backend::loadStatus() {
         // (core.worktree). Then discarding, stashing or pulling would change
         // files outside the folder the window shows, so it isn't opened.
         const QString workTree = QFileInfo(gitDirs->value(2)).canonicalFilePath();
-        if (workTree.isEmpty() || workTree != QFileInfo(repo).canonicalFilePath()) {
-            fail(tr("This repository's files are kept outside its folder, in %1, so Cleartree won't open it.")
-                     .arg(gitDirs->value(2)));
+        m_workTreeChecked = !workTree.isEmpty() && workTree == QFileInfo(repo).canonicalFilePath();
+        if (!m_workTreeChecked) {
+            forgetStatus();
+            fail(workTree.isEmpty()
+                     ? tr("Cleartree couldn't tell where this repository's files are, so it won't open it.")
+                     : tr("This repository's files are kept outside its folder, in %1, so Cleartree won't open it.")
+                           .arg(gitDirs->value(2)));
             return;
         }
         if (m_branch != status->branch)
@@ -1050,7 +1088,7 @@ void Backend::loadStatus() {
             emit worktreesChanged();
         }
         m_lastFetched = 0;
-        for (const QString &dir : std::as_const(*gitDirs)) {
+        for (const QString &dir : gitDirs->mid(0, 2)) {
             const QFileInfo fetchHead(QDir(repo).absoluteFilePath(dir) + "/FETCH_HEAD");
             if (fetchHead.exists())
                 m_lastFetched = std::max(m_lastFetched, fetchHead.lastModified().toMSecsSinceEpoch());
@@ -1163,7 +1201,8 @@ QVariantList Backend::parseDiff(const QByteArray &output, QString *note) {
     int oldLine = 0, newLine = 0;
     // A diff stopped at maxDiffBytes ends partway through a line.
     const bool cut = output.size() >= maxDiffBytes;
-    for (const QByteArray &raw : cut ? output.left(output.lastIndexOf('\n')).split('\n') : output.split('\n')) {
+    const QByteArray whole = cut ? output.left(std::max<qsizetype>(0, output.lastIndexOf('\n'))) : output;
+    for (const QByteArray &raw : whole.split('\n')) {
         const QString line = QString::fromUtf8(raw);
         if (line.startsWith("Binary files ") || line == "GIT binary patch") {
             *note = "binary";
@@ -1452,7 +1491,7 @@ void Backend::readHistory(int generation, const QSet<QString> &unpushed) {
                       (query.isEmpty() ? QString() : QString("%x1f%b"))};
     if (query.isEmpty())
         args << "-n" << QString::number(historyLength);
-    log->start("git", gitPrefix + args);
+    log->start("git", gitArguments(args));
     log->closeWriteChannel();
 }
 
@@ -1749,7 +1788,7 @@ void Backend::discard(const QVariantList &changes) {
         // A folder on the way can be a symlink to somewhere else, and what
         // is there isn't the repository's to throw away.
         const QString folder = QFileInfo(info.absolutePath()).canonicalFilePath();
-        if (!folder.isEmpty() && folder != root && !folder.startsWith(root + '/')) {
+        if (root.isEmpty() || (!folder.isEmpty() && folder != root && !folder.startsWith(root + '/'))) {
             kept << path;
             continue;
         }
@@ -1909,7 +1948,7 @@ void Backend::saveDraft() {
 // Actions ----------------------------------------------------------------
 
 void Backend::commit(const QString &summary, const QString &description) {
-    if (summary.trimmed().isEmpty() || !m_busy.isEmpty() || !m_conflicts.isEmpty())
+    if (summary.trimmed().isEmpty() || !m_busy.isEmpty() || !m_conflicts.isEmpty() || !m_workTreeChecked)
         return;
     QByteArray paths;
     int included = 0;
@@ -2118,7 +2157,8 @@ void Backend::push() {
 
 void Backend::action(const QString &name, const QStringList &args, std::function<void()> after,
                      const QByteArray &input, std::function<void(const QString &)> onError) {
-    if (!m_busy.isEmpty() || m_currentPath.isEmpty())
+    // Nothing changes a repository before its files are known to be in its folder.
+    if (!m_busy.isEmpty() || m_currentPath.isEmpty() || !m_workTreeChecked)
         return;
     setBusy(name);
     git(m_currentPath, args,
@@ -2149,11 +2189,13 @@ void Backend::git(const QString &repo, const QStringList &args, Done done, const
     }
     runGit(repo, filterQuery, {}, [this, repo, args, done, input, maxOutput](int code, const QByteArray &out,
                                                                            const QByteArray &err) {
-        // 1 is no filters at all; anything else, and git would fail anyway.
-        if (code != 0 && code != 1)
+        const auto off = code == 0 ? filtersOff(out) : std::nullopt;
+        if (code != 0)
             done(code, {}, err);
+        else if (!off)
+            done(-1, {}, tr("This repository names a filter Cleartree can't switch off, so its files weren't read.").toUtf8());
         else
-            runGit(repo, args, filtersOff(out), done, input, maxOutput);
+            runGit(repo, args, *off, done, input, maxOutput);
     });
 }
 

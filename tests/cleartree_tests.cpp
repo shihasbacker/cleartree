@@ -492,6 +492,8 @@ private slots:
         git(repo, {"config", "remote.origin.url", repo});
         git(repo, {"config", "remote.origin.promisor", "true"});
         git(repo, {"config", "remote.origin.uploadpack", tattletale(ran)});
+        // The log reads a mailmap from a blob that isn't there either.
+        git(repo, {"config", "mailmap.blob", QString(40, '1')});
 
         Backend backend({root.path()}, root.filePath("settings.json"));
         QTRY_COMPARE(backend.currentPath(), repo);
@@ -518,8 +520,60 @@ private slots:
         QVERIFY(backend.branch().isEmpty());
         backend.stashAll();
         backend.discardAll();
+        backend.createBranch("elsewhere");
+        backend.pull();
         QCOMPARE(backend.busy(), QString());
         QVERIFY(QFileInfo::exists(elsewhere.filePath("precious.txt")));
+        QVERIFY(git(repo, {"branch", "--list", "elsewhere"}).isEmpty());
+
+        // One that moves its files away while open is forgotten too.
+        QTemporaryDir other;
+        const QString moving = makeRepository(other.filePath("moving"));
+        git(moving, {"remote", "add", "origin", moving});
+        git(moving, {"fetch", "-q", "origin"});
+        git(moving, {"branch", "-q", "--set-upstream-to=origin/main"});
+        write(moving + "/readme.md", "changed\n");
+        // A FETCH_HEAD among the files says nothing about the last fetch.
+        Backend open({other.path()}, other.filePath("settings.json"));
+        QTRY_COMPARE(open.changes().size(), 1);
+        const qint64 fetched = open.lastFetched();
+        QVERIFY(fetched > 0);
+        write(moving + "/FETCH_HEAD", "");
+        QFile(moving + "/FETCH_HEAD").setFileTime(QDateTime::currentDateTime().addDays(1), QFileDevice::FileModificationTime);
+        open.refresh();
+        QTRY_COMPARE(open.changes().size(), 2);
+        QCOMPARE(open.lastFetched(), fetched);
+        git(moving, {"config", "core.worktree", elsewhere.path()});
+        open.refresh();
+        QTRY_VERIFY(open.changes().isEmpty());
+        QVERIFY(open.error().contains(QFileInfo(elsewhere.path()).canonicalFilePath()));
+        QVERIFY(open.upstream().isEmpty());
+        open.discardAll();
+        open.stashAll();
+        QCOMPARE(open.busy(), QString());
+        QVERIFY(QFileInfo::exists(elsewhere.filePath("precious.txt")));
+    }
+
+    void filterNamedInBadUtf8StopsReading() {
+        // git's own key search skips a name that isn't valid UTF-8, and the
+        // environment can't carry one to switch it off: then nothing is read.
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        const QString ran = root.filePath("ran");
+        QFile config(repo + "/.git/config");
+        QVERIFY(config.open(QIODevice::Append));
+        config.write("[filter \"\x80\"]\n\tclean = " + tattletale(ran).toUtf8() + "\n");
+        config.close();
+        write(repo + "/.gitattributes", "* filter=\x80\n");
+        write(repo + "/readme.md", "changed\n");
+
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.currentPath(), repo);
+        QTRY_VERIFY(backend.error().contains("filter"));
+        QTRY_VERIFY(!backend.scanning());
+        QTest::qWait(300);
+        QVERIFY(backend.changes().isEmpty());
+        QVERIFY(!QFileInfo::exists(ran));
     }
 
     void discardingLeavesFilesBehindASymlinkedFolder() {

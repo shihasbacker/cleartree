@@ -304,6 +304,7 @@ private:
     void fail(const QString &message);
     void setBusy(const QString &busy);
     void loadStatus();
+    void forgetStatus();
     void verifyHead(const QString &name, std::function<void()> proceed);
     void loadBranches();
     void loadHistory();
@@ -351,6 +352,9 @@ private:
     QString m_currentPath;
     QString m_repositoryPath;
     bool m_operationPending = false;
+    // The open repository's files are in its own folder: false until its
+    // first status says so, and then actions may change them.
+    bool m_workTreeChecked = false;
     QStringList m_conflicts;
     QString m_branch, m_upstream, m_remote, m_head, m_undoableCommit, m_gitDir;
     bool m_detached = false, m_unborn = false;
