@@ -97,6 +97,24 @@ Capture the window without a display with:
 QT_QPA_PLATFORM=offscreen OMARCHY_LOOK_SCREENSHOT=shot.png OMARCHY_LOOK_SIZE=1280x800 build/cleartree
 ```
 
+## README screenshots
+
+The README's screenshots are the first thing people see on GitHub, so they
+must match the app. When a pull request visibly changes the window, retake
+them in that same pull request. Visible changes include the toolbar, tabs,
+file list, diff, History, commit box, spacing or colors.
+
+```sh
+bin/screenshots
+```
+
+The script builds a sample repository, captures every image offscreen and
+replaces the images in `docs/screenshots`. It names each image with today's
+date and updates the README links to match, because GitHub caches README
+images by URL. If you retake them twice on the same day, pass a new tag, for
+example `bin/screenshots 20261213b`. Look at every image before committing.
+If the change adds a view the README should show, add it to the script.
+
 ## Working on the code
 
 - Build with `bin/build`. Run every test with `bin/test`, or `bin/test -V` to
