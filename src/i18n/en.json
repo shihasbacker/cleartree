@@ -247,6 +247,7 @@
   "This is a binary file, so there is no text to compare.": "This is a binary file, so there is no text to compare.",
   "This remote asks for a username and password. Sign in once from a terminal, and Cleartree uses the saved credentials after that.": "This remote asks for a username and password. Sign in once from a terminal, and Cleartree uses the saved credentials after that.",
   "This repository has no remote": "This repository has no remote",
+  "This repository's files are kept outside its folder, in %1, so Cleartree won't open it.": "This repository's files are kept outside its folder, in %1, so Cleartree won't open it.",
   "Tick or untick the file for the commit": "Tick or untick the file for the commit",
   "Undo commit": "Undo commit",
   "Undo local commit?": "Undo local commit?",

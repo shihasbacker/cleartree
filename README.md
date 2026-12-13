@@ -127,7 +127,7 @@ The package's recipe is kept in this repository too, in
 
 ### From source
 
-You need git, CMake, a C++17 compiler, and Qt 6 with Qt Quick and Qt SVG.
+You need git 2.44 or later, CMake, a C++17 compiler, and Qt 6 with Qt Quick and Qt SVG.
 
 ```sh
 # Arch Linux

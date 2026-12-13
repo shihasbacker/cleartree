@@ -247,6 +247,7 @@
   "This is a binary file, so there is no text to compare.": "Dette er en binær fil, så der er ingen tekst at sammenligne.",
   "This remote asks for a username and password. Sign in once from a terminal, and Cleartree uses the saved credentials after that.": "Dette remote beder om brugernavn og adgangskode. Log ind én gang fra en terminal, så bruger Cleartree de gemte oplysninger derefter.",
   "This repository has no remote": "Dette repository har intet remote",
+  "This repository's files are kept outside its folder, in %1, so Cleartree won't open it.": "Repositoriets filer ligger uden for dets egen mappe, i %1, så Cleartree åbner det ikke.",
   "Tick or untick the file for the commit": "Markér filen til commit, eller fjern markeringen",
   "Undo commit": "Fortryd commit",
   "Undo local commit?": "Fortryd lokalt commit?",

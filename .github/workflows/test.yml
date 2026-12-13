@@ -23,6 +23,9 @@ jobs:
 
       # Pinned to a release's commit, so a moved tag can't change what runs.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # Nothing after the checkout talks to GitHub, so the token isn't left in .git/config.
+        with:
+          persist-credentials: false
 
       - name: Install the build and test dependencies
         # Qt's base and Qt Quick, which hold every module CMakeLists.txt asks for; dbus for the tests' session bus.

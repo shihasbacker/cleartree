@@ -12,6 +12,7 @@
 #include <QStandardPaths>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlExpression>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -76,6 +77,25 @@ QByteArray git(const QString &dir, const QStringList &args) {
     if (!process.waitForFinished(30000) || process.exitCode() != 0)
         qWarning().noquote() << "git" << args.join(' ') << "failed:" << process.readAllStandardError();
     return process.readAllStandardOutput();
+}
+
+// Runs git with this on its stdin, for the plumbing that reads objects from it.
+QByteArray gitWithInput(const QString &dir, const QStringList &args, const QByteArray &input) {
+    QProcess process;
+    process.setWorkingDirectory(dir);
+    process.start("git", args);
+    process.write(input);
+    process.closeWriteChannel();
+    if (!process.waitForFinished(30000) || process.exitCode() != 0)
+        qWarning().noquote() << "git" << args.join(' ') << "failed:" << process.readAllStandardError();
+    return process.readAllStandardOutput();
+}
+
+// A script that leaves a file behind when it runs, as proof.
+QString tattletale(const QString &path) {
+    write(path + ".sh", "#!/bin/sh\ntouch '" + path.toUtf8() + "'\ncat\n");
+    QFile::setPermissions(path + ".sh", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    return path + ".sh";
 }
 
 // A repository with one commit on main.
@@ -392,23 +412,153 @@ private slots:
     void repositoriesCantRunTheirOwnPrograms() {
         // A repository unpacked from an archive brings its own .git/config,
         // which can name programs for git to run. Looking at it runs none.
-        QTemporaryDir root;
+        QTemporaryDir root, elsewhere;
         const QString repo = makeRepository(root.filePath("project"));
         const QString ran = root.filePath("ran");
+        const QString library = makeRepository(elsewhere.filePath("library"));
+        git(repo, {"-c", "protocol.file.allow=always", "submodule", "add", "-q", library, "library"});
+        git(repo, {"commit", "-qm", "Add the library"});
         git(repo, {"config", "core.fsmonitor", "sh -c 'touch \"" + ran + "-fsmonitor\"'"});
-        write(repo + "/.gitattributes", "*.md diff=shout\n");
+        write(repo + "/.gitattributes", "*.md diff=shout\n* filter=run\n");
         git(repo, {"config", "diff.shout.textconv", "sh -c 'touch \"" + ran + "-textconv\"; tr a-z A-Z < \"$0\"'"});
+        // A filter runs on every file whose stamp has changed, and on an
+        // untracked one compared with nothing. Required, it can't be left out.
+        git(repo, {"config", "filter.run.clean", tattletale(ran + "-clean")});
+        git(repo, {"config", "filter.run.process", tattletale(ran + "-process")});
+        git(repo, {"config", "filter.run.required", "true"});
+        // Each commit with a signature would be checked by gpg.program.
+        const QByteArray tree = git(repo, {"rev-parse", "HEAD^{tree}"}).trimmed();
+        const QByteArray parent = git(repo, {"rev-parse", "HEAD"}).trimmed();
+        const QByteArray signedCommit = gitWithInput(repo, {"hash-object", "-t", "commit", "-w", "--stdin"},
+            "tree " + tree + "\nparent " + parent + "\nauthor A <a@b> 1 +0000\ncommitter A <a@b> 1 +0000\n"
+            "gpgsig -----BEGIN PGP SIGNATURE-----\n \n -----END PGP SIGNATURE-----\n\nSigned\n").trimmed();
+        git(repo, {"update-ref", "HEAD", signedCommit});
+        git(repo, {"config", "log.showSignature", "true"});
+        git(repo, {"config", "gpg.program", tattletale(ran + "-gpg")});
+        // A submodule's status is its own git's, under its own config.
+        write(repo + "/library/.gitattributes", "* filter=sub\n");
+        git(repo + "/library", {"config", "filter.sub.clean", tattletale(ran + "-submodule")});
+        write(repo + "/library/readme.md", "changed\n");
         write(repo + "/readme.md", "hello\nworld\n");
+        write(repo + "/notes.txt", "new\n");
 
         Backend backend({root.path()}, root.filePath("settings.json"));
         QTRY_COMPARE(backend.currentPath(), repo);
         QTRY_VERIFY(!backend.scanning());
-        QTRY_COMPARE(backend.changes().size(), 2);
+        QTRY_COMPARE(names(backend.changes(), "path"), (QStringList{"readme.md", ".gitattributes", "notes.txt"}));
         backend.selectChange(int(names(backend.changes(), "path").indexOf("readme.md")));
         QTRY_VERIFY(names(backend.diff(), "t").contains("world"));
+        backend.selectChange(int(names(backend.changes(), "path").indexOf("notes.txt")));
+        QTRY_VERIFY(names(backend.diff(), "t").contains("new"));
+        QTRY_VERIFY(!backend.commits().isEmpty());
+        backend.selectCommit(0);
+        QTRY_COMPARE(backend.commitInfo().value("summary").toString(), QString("Signed"));
         QTRY_COMPARE(backend.busy(), QString());
-        QVERIFY(!QFileInfo::exists(ran + "-fsmonitor"));
-        QVERIFY(!QFileInfo::exists(ran + "-textconv"));
+        for (const char *program : {"fsmonitor", "textconv", "clean", "process", "gpg", "submodule"})
+            QVERIFY2(!QFileInfo::exists(ran + "-" + program), program);
+
+        // The user's own filters, such as Git LFS's, still work.
+        QTemporaryDir other;
+        const QByteArray global = qgetenv("GIT_CONFIG_GLOBAL");
+        const auto restore = qScopeGuard([&] { qputenv("GIT_CONFIG_GLOBAL", global); });
+        QFile::copy(QString::fromUtf8(global), other.filePath("gitconfig"));
+        QFile config(other.filePath("gitconfig"));
+        QVERIFY(config.open(QIODevice::Append));
+        config.write("[filter \"run\"]\n\tclean = tr a-z A-Z\n");
+        config.close();
+        qputenv("GIT_CONFIG_GLOBAL", other.filePath("gitconfig").toUtf8());
+        const QString own = makeRepository(other.filePath("own"));
+        write(own + "/.gitattributes", "*.md filter=run\n");
+        write(own + "/readme.md", "loud\n");
+        Backend mine({other.path()}, other.filePath("settings.json"));
+        QTRY_COMPARE(mine.currentPath(), own);
+        QTRY_VERIFY(names(mine.changes(), "path").contains("readme.md"));
+        mine.selectChange(int(names(mine.changes(), "path").indexOf("readme.md")));
+        QTRY_VERIFY(names(mine.diff(), "t").contains("LOUD"));
+    }
+
+    void lookingNeverFetchesMissingObjects() {
+        // A partial clone fetches what it lacks from its remote, and the
+        // repository's config says how: here, by running a program.
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        const QString ran = root.filePath("ran");
+        write(repo + "/readme.md", "changed\n");
+        git(repo, {"commit", "-qam", "Second"});
+        const QString blob = QString::fromLatin1(git(repo, {"rev-parse", "HEAD~1:readme.md"}).trimmed());
+        QVERIFY(QFile::remove(repo + "/.git/objects/" + blob.left(2) + "/" + blob.mid(2)));
+        git(repo, {"config", "core.repositoryformatversion", "1"});
+        git(repo, {"config", "extensions.partialClone", "origin"});
+        git(repo, {"config", "remote.origin.url", repo});
+        git(repo, {"config", "remote.origin.promisor", "true"});
+        git(repo, {"config", "remote.origin.uploadpack", tattletale(ran)});
+
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.currentPath(), repo);
+        QTRY_VERIFY(!backend.commits().isEmpty());
+        backend.selectCommit(0);
+        QTRY_COMPARE(names(backend.commitFiles(), "path"), QStringList{"readme.md"});
+        backend.selectCommitFile(0);
+        QTRY_COMPARE(backend.commitDiffNote(), QString("empty"));
+        QVERIFY(!QFileInfo::exists(ran));
+    }
+
+    void repositoryWithItsFilesElsewhereIsntOpened() {
+        // core.worktree can point a repository at any folder; discarding or
+        // stashing there would change files the window never showed.
+        QTemporaryDir root, elsewhere;
+        const QString repo = makeRepository(root.filePath("project"));
+        write(elsewhere.filePath("precious.txt"), "mine\n");
+        git(repo, {"config", "core.worktree", elsewhere.path()});
+
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_COMPARE(backend.currentPath(), repo);
+        QTRY_VERIFY(backend.error().contains(QFileInfo(elsewhere.path()).canonicalFilePath()));
+        QVERIFY(backend.changes().isEmpty());
+        QVERIFY(backend.branch().isEmpty());
+        backend.stashAll();
+        backend.discardAll();
+        QCOMPARE(backend.busy(), QString());
+        QVERIFY(QFileInfo::exists(elsewhere.filePath("precious.txt")));
+    }
+
+    void discardingLeavesFilesBehindASymlinkedFolder() {
+        // A folder replaced by a symlink to somewhere else: what is there
+        // isn't the repository's, so it doesn't go to the Trash.
+        QTemporaryDir root, elsewhere;
+        const QString repo = makeRepository(root.filePath("project"));
+        QDir().mkpath(repo + "/docs");
+        write(repo + "/docs/guide.md", "guide\n");
+        git(repo, {"add", "."});
+        git(repo, {"commit", "-qm", "Docs"});
+        write(elsewhere.filePath("guide.md"), "mine\n");
+        QVERIFY(QDir(repo + "/docs").removeRecursively());
+        QVERIFY(QFile::link(elsewhere.path(), repo + "/docs"));
+
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        backend.setTrash([](const QString &path) { return QFile::remove(path); });
+        QTRY_VERIFY(names(backend.changes(), "path").contains("docs/guide.md"));
+        backend.discardChange(int(names(backend.changes(), "path").indexOf("docs/guide.md")));
+        QTRY_VERIFY(backend.error().contains("docs/guide.md"));
+        QVERIFY(QFileInfo::exists(elsewhere.filePath("guide.md")));
+    }
+
+    void hugeDiffIsReadOnlyInPart() {
+        QTemporaryDir root;
+        const QString repo = makeRepository(root.filePath("project"));
+        write(repo + "/huge.txt", QByteArray(9 << 20, 'x') + "\n");
+        Backend backend({root.path()}, root.filePath("settings.json"));
+        QTRY_VERIFY(names(backend.changes(), "path").contains("huge.txt"));
+        backend.selectChange(int(names(backend.changes(), "path").indexOf("huge.txt")));
+        QTRY_COMPARE(backend.diffNote(), QString("large"));
+        QVERIFY(!names(backend.diff(), "k").contains("+"));
+    }
+
+    void errorsNeverShowCredentials() {
+        QCOMPARE(Backend::withoutCredentials("fatal: unable to access 'https://me:s3cret@example.com/r.git/'"),
+                 QString("fatal: unable to access 'https://example.com/r.git/'"));
+        QCOMPARE(Backend::withoutCredentials("HTTP://token@example.com/a@b"), QString("HTTP://example.com/a@b"));
+        QCOMPARE(Backend::withoutCredentials("git@github.com:acme/tool.git"), QString("git@github.com:acme/tool.git"));
     }
 
     void discardingTakesPathsLiterally() {
@@ -468,7 +618,7 @@ private slots:
         // shown as written: never read as HTML, which could fetch images or
         // dress one message up as another.
         const QString folder = QFileInfo(QFINDTESTDATA("../src/Main.qml")).absolutePath();
-        static const QRegularExpression opener(R"(^(\s*)(?:[\w.]+:\s*)?(?:Label|Text)\s*\{\s*$)");
+        static const QRegularExpression opener(R"(^(\s*)(?:[\w.]+:\s*)?(?:\w+\.)?(?:Label|Text)\s*\{\s*$)");
         QStringList problems;
         for (const QFileInfo &info : QDir(folder).entryInfoList({"*.qml"}, QDir::Files)) {
             QFile file(info.filePath());
@@ -1100,6 +1250,10 @@ private slots:
         QVERIFY(!problem(url, root.filePath("code"), "").isEmpty());
         QVERIFY(!problem(url, root.filePath("code"), "a/b").isEmpty());
         QVERIFY(problem("git@github.com:acme/tool.git", root.filePath("code"), "tool").isEmpty());
+        // ssh reads a host or user starting with "-" as an option.
+        for (const char *option : {"ssh://-oProxyCommand=x/r", "ssh://me@-oProxyCommand=x/r", "-oProxyCommand=x@host:r",
+                                   "me@-oProxyCommand=x:r"})
+            QVERIFY2(!problem(option, root.filePath("code"), "tool").isEmpty(), option);
         QVERIFY(problem(url, root.filePath("code"), "tool").isEmpty());
 
         // Into a folder already searched: no new folder, and it opens.
@@ -1660,6 +1814,10 @@ private slots:
         QTRY_VERIFY(failure->property("opened").toBool());
         auto *fetch = item(failure->property("footer").value<QQuickItem *>(), "fetchAfterRejection");
         QVERIFY(fetch && fetch->isVisible());
+        // A remote's name, like a branch's, is shown as written, never as HTML.
+        QCOMPARE(fetch->property("contentItem").value<QQuickItem *>()->property("textFormat").toInt(), int(Qt::PlainText));
+        QQmlExpression tip(qmlContext(window), window->contentItem(), "ToolTip.toolTip.contentItem.textFormat");
+        QCOMPARE(tip.evaluate().toInt(), int(Qt::PlainText));
         click(fetch);
         QTRY_COMPARE(backend.behind(), 1);
         QTRY_VERIFY(!failure->property("visible").toBool());

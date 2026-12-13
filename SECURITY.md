@@ -1,9 +1,14 @@
 # Security
 
-Cleartree runs `git` on the repositories you open, so a repository you
-didn't make yourself, such as one unpacked from an archive, is treated as
-untrusted: its config can't make Cleartree run a program, and its text is
+Cleartree runs `git` on the repositories it finds and the ones you open, so
+a repository you didn't make yourself, such as one unpacked from an archive,
+is treated as untrusted. Finding it, opening it and reading its changes,
+history and diffs never run a program its config names, and its text is
 always shown as plain text.
+
+What you ask for in a repository (commit, discard, stash, switch, fetch,
+pull and push) uses its config and hooks, as `git` does in a terminal. Do
+those only in a repository you trust.
 
 ## Reporting a vulnerability
 

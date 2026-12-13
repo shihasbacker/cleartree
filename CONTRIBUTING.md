@@ -78,6 +78,11 @@ QT_QPA_PLATFORM=offscreen OMARCHY_LOOK_SCREENSHOT=shot.png OMARCHY_LOOK_SIZE=128
 - Git runs with its arguments as a list, never through a shell, and anything
   that comes from a repository (file names, branch names, messages) is
   treated as untrusted: shown as plain text, passed after `--`.
+- Looking at a repository never runs a program its config names, such as a
+  filter, a diff driver or a signature checker. Run git through `git()` or
+  `runSync()` in `src/backend.cpp`, which switch those off for commands that
+  only look, and add a test beside `repositoriesCantRunTheirOwnPrograms`
+  when a new command could run one.
 - Every text in the window goes through `qsTr()`, and is shown as plain text
   (`textFormat: Text.PlainText`).
 - Commit messages are a short sentence saying what the change does, like
