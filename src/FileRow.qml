@@ -71,7 +71,11 @@ Item {
         }
         UiIcon {
             visible: !root.compact && root.width >= 225
-            readonly property string extension: Format.base(root.path).split(".").pop().toLowerCase()
+            readonly property string fileName: Format.base(root.path)
+            // Only a dot after the first character starts an extension, so
+            // "Makefile" and ".gitignore" stay documents.
+            readonly property string extension: fileName.lastIndexOf(".") > 0
+                                                ? fileName.substring(fileName.lastIndexOf(".") + 1).toLowerCase() : ""
             name: {
                 switch (extension) {
                 case "json": case "toml": case "yaml": case "yml": return "braces"
@@ -101,6 +105,9 @@ Item {
                 width: parent.width
                 visible: !root.compact && root.slash >= 0
                 text: root.path.substring(0, root.slash)
+                // Paths read left to right, like the file name above.
+                LayoutMirroring.enabled: false
+                horizontalAlignment: Text.AlignLeft
                 font.pixelSize: 12
                 color: Format.muted(theme)
                 elide: Text.ElideLeft

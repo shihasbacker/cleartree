@@ -109,7 +109,7 @@ ApplicationWindow {
     function runRemoteAction() {
         if (backend.busy !== "")
             return
-        if ((backend.conflicts.length || backend.operationPending || (backend.ahead && backend.behind)) && canPush)
+        if (reviewFirst)
             confirmPush()
         else if (remoteAction === "fetch")
             backend.fetch()
@@ -119,9 +119,16 @@ ApplicationWindow {
             confirmPush()
     }
 
+    // Whether this branch could be pushed at all. Labels follow this, so they
+    // don't flicker while some other git command runs or a dialog is open.
+    readonly property bool hasPushTarget: backend.remote !== "" && backend.branch !== ""
+                                          && !backend.detached && !backend.unborn
     // Ctrl+P always requests a push, even when the toolbar offers Fetch or Pull.
-    readonly property bool canPush: !pushError.visible && backend.busy === "" && backend.remote !== ""
-                                    && backend.branch !== "" && !backend.detached && !backend.unborn
+    readonly property bool canPush: hasPushTarget && !pushError.visible && backend.busy === ""
+    // Conflicts, an unfinished merge or rebase, or diverged branches: the
+    // remote action opens the push dialog, which explains what to do first.
+    readonly property bool reviewFirst: hasPushTarget && (backend.conflicts.length > 0 || backend.operationPending
+                                                          || (backend.ahead > 0 && backend.behind > 0))
     function confirmPush() {
         if (!canPush || confirm.visible)
             return
@@ -349,8 +356,8 @@ ApplicationWindow {
                             if (backend.busy === "fetch") return qsTr("Fetching %1…").arg(remote)
                             if (backend.busy === "pull") return qsTr("Pulling %1…").arg(remote)
                             if (backend.busy === "push") return qsTr("Pushing to %1…").arg(remote)
-                            if (backend.conflicts.length && win.canPush) return qsTr("Review conflicts")
-                            if (backend.operationPending && win.canPush) return qsTr("Review")
+                            if (backend.conflicts.length && win.hasPushTarget) return qsTr("Review conflicts")
+                            if (backend.operationPending && win.hasPushTarget) return qsTr("Review")
                             if (backend.ahead && backend.behind) return qsTr("Branches have diverged")
                             switch (win.remoteAction) {
                             case "none": return qsTr("No remote")
@@ -563,8 +570,9 @@ ApplicationWindow {
                             readonly property bool noRepo: backend.currentPath === ""
                             readonly property bool remoteBusy: backend.busy === "fetch" || backend.busy === "pull" || backend.busy === "push"
                             // Something to send or take: the state worth an accent.
-                            readonly property bool pending: win.remoteAction === "push" || win.remoteAction === "pull" || win.remoteAction === "publish"
-                            readonly property string shortcut: win.remoteAction === "fetch" ? "Ctrl+Shift+T"
+                            readonly property bool pending: win.reviewFirst || win.remoteAction === "push" || win.remoteAction === "pull" || win.remoteAction === "publish"
+                            readonly property string shortcut: win.reviewFirst ? "Ctrl+P"
+                                                             : win.remoteAction === "fetch" ? "Ctrl+Shift+T"
                                                              : win.remoteAction === "pull" ? "Ctrl+Shift+P"
                                                              : "Ctrl+P"
 
@@ -580,6 +588,7 @@ ApplicationWindow {
                                 UiIcon {
                                     anchors.centerIn: parent
                                     name: noChanges.noRepo ? "repository"
+                                        : win.reviewFirst ? "warning"
                                         : win.remoteAction === "pull" ? "down"
                                         : noChanges.pending ? "up" : "check"
                                     size: 34
@@ -607,7 +616,7 @@ ApplicationWindow {
                                 font.pixelSize: 14
                                 lineHeight: 1.15
                                 color: win.muted
-                                text: backend.operationPending && win.canPush ? qsTr("Finish the Git operation first")
+                                text: backend.operationPending && win.hasPushTarget ? qsTr("Finish the Git operation first")
                                     : backend.ahead && backend.behind ? qsTr("Branches have diverged")
                                     : win.remoteAction === "push" ? qsTr("You have %Ln commits that %1 doesn't have yet.", "", backend.ahead).arg(backend.remote)
                                     : win.remoteAction === "pull" ? qsTr("%1 has %Ln commits you don't have yet.", "", backend.behind).arg(backend.remote)
@@ -625,12 +634,13 @@ ApplicationWindow {
                                 busy: noChanges.remoteBusy
                                 cornerRadius: 8
                                 primary: noChanges.pending
-                                glyph: noChanges.remoteBusy || win.remoteAction === "fetch" ? "\uf46a"
+                                glyph: noChanges.remoteBusy ? "\uf46a" : win.reviewFirst ? "↑"
+                                     : win.remoteAction === "fetch" ? "\uf46a"
                                      : win.remoteAction === "pull" ? "↓" : "↑"
                                 text: backend.busy === "fetch" ? qsTr("Fetching %1…").arg(backend.remote)
                                     : backend.busy === "pull" ? qsTr("Pulling %1…").arg(backend.remote)
                                     : backend.busy === "push" ? qsTr("Pushing to %1…").arg(backend.remote)
-                                    : (backend.operationPending && win.canPush) || (backend.ahead && backend.behind) ? qsTr("Review")
+                                    : win.reviewFirst ? qsTr("Review")
                                     : win.remoteAction === "push" ? qsTr("Push %1").arg(backend.remote)
                                     : win.remoteAction === "pull" ? qsTr("Pull %1").arg(backend.remote)
                                     : win.remoteAction === "publish" ? qsTr("Publish branch")

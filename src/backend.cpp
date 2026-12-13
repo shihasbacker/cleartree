@@ -796,6 +796,7 @@ void Backend::openRepository(const QString &path) {
     m_diff.clear();
     m_diffNote.clear();
     m_commits.clear();
+    m_commitsFiltered = false;
     m_selectedCommit = -1;
     m_selectedCommitSha.clear();
     m_commitInfo.clear();
@@ -1230,6 +1231,7 @@ void Backend::loadHistory() {
     const QString repo = m_currentPath;
     if (m_unborn) {
         m_commits.clear();
+        m_commitsFiltered = false;
         emit commitsChanged();
         selectCommit(-1);
         return;
@@ -1312,7 +1314,7 @@ void Backend::readHistory(int generation, const QSet<QString> &unpushed) {
             log->kill();
     };
     connect(log, &QProcess::readyReadStandardOutput, this, read);
-    auto finish = [this, log, generation, result, read](int code, QProcess::ExitStatus status) {
+    auto finish = [this, log, generation, result, read, query](int code, QProcess::ExitStatus status) {
         if (log == m_log)
             m_log = nullptr;
         log->deleteLater();
@@ -1336,6 +1338,7 @@ void Backend::readHistory(int generation, const QSet<QString> &unpushed) {
                     selected = i;
         }
         m_commits = commits;
+        m_commitsFiltered = !query.isEmpty();
         emit commitsChanged();
         m_selectedCommit = -2;
         selectCommit(selected);
@@ -1867,7 +1870,10 @@ void Backend::verifyHead(const QString &name, std::function<void()> proceed) {
         (int code, const QByteArray &out, const QByteArray &) {
             const auto status = parseStatus(out);
             setBusy({});
-            if (code != 0 || repo != m_currentPath || status.branch != branch || branch != m_branch
+            // Another repository is open now: its window has nothing to report.
+            if (repo != m_currentPath)
+                return;
+            if (code != 0 || status.branch != branch || branch != m_branch
                 || status.head != head || head != m_head || status.upstream != upstream || upstream != m_upstream) {
                 fail(tr("The branch changed. Review it and try again."));
                 refresh();
@@ -1899,6 +1905,8 @@ void Backend::markResolved(const QString &path) {
         [this, repo, path, head = m_head, branch = m_branch](int code, const QByteArray &out, const QByteArray &err) {
             if (code || out.isEmpty() || repo != m_currentPath || branch != m_branch || head != m_head) {
                 setBusy({});
+                if (repo != m_currentPath)
+                    return;
                 if (code)
                     fail(QString::fromUtf8(err));
                 refresh();
@@ -1909,10 +1917,23 @@ void Backend::markResolved(const QString &path) {
                        "diff", "--check", "--no-ext-diff", "--no-textconv", "--", path},
                 [this, repo, path, head, branch](int code, const QByteArray &out, const QByteArray &err) {
                     setBusy({});
-                    if (code || repo != m_currentPath || branch != m_branch || head != m_head || !m_conflicts.contains(path)) {
-                        if (code)
+                    if (repo != m_currentPath)
+                        return;
+                    // A whitespace rule from .gitattributes outranks the -c above,
+                    // so Git can report whitespace too. It echoes the line after
+                    // a whitespace problem but not after a leftover marker, which
+                    // tells the two apart in any language.
+                    QStringList markers;
+                    const auto lines = QString::fromUtf8(out).split('\n');
+                    for (qsizetype i = 0; i < lines.size(); ++i)
+                        if (!lines[i].isEmpty() && !lines[i].startsWith('+')
+                            && (i + 1 >= lines.size() || !lines[i + 1].startsWith('+')))
+                            markers << lines[i];
+                    const bool failed = code && (!err.trimmed().isEmpty() || !markers.isEmpty());
+                    if (failed || branch != m_branch || head != m_head || !m_conflicts.contains(path)) {
+                        if (failed)
                             fail(tr("The resolution was not staged. Check the file and try again.") + "\n"
-                                 + QString::fromUtf8(err.trimmed().isEmpty() ? out : err));
+                                 + (err.trimmed().isEmpty() ? markers.join('\n') : QString::fromUtf8(err)));
                         refresh();
                         return;
                     }
@@ -1934,6 +1955,8 @@ void Backend::undoCommit(const QString &sha) {
         if (code != 0 || parts.size() != 2 || parts.first() != sha.toLatin1()
             || repo != m_currentPath || branch != m_branch || sha != m_head) {
             setBusy({});
+            if (repo != m_currentPath)
+                return;
             fail(tr("The branch changed or the commit is no longer local. Nothing was undone."));
             refresh();
             return;
@@ -1991,18 +2014,21 @@ void Backend::action(const QString &name, const QStringList &args, std::function
         return;
     setBusy(name);
     git(m_currentPath, args,
-        [this, after, onError](int code, const QByteArray &out, const QByteArray &err) {
+        [this, repo = m_currentPath, after, onError](int code, const QByteArray &out, const QByteArray &err) {
             setBusy({});
             if (code != 0) {
                 const auto message = QString::fromUtf8(err.trimmed().isEmpty() ? out : err);
+                // onError knows which repository it reports on. Anything
+                // else would land in whichever repository is open now.
                 if (onError)
                     onError(message);
-                else
+                else if (repo == m_currentPath)
                     fail(message);
-            } else if (after) {
+            } else if (after && repo == m_currentPath) {
                 after();
             }
-            refresh();
+            if (repo == m_currentPath)
+                refresh();
         },
         input);
 }

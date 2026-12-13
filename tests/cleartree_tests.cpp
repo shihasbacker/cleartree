@@ -1522,7 +1522,9 @@ private slots:
         QTRY_VERIFY(!backend.error().isEmpty());
         QVERIFY(!git(repo, {"ls-files", "-u"}).isEmpty());
         backend.clearError();
-        write(repo + "/readme.md", "resolved\n");
+        // A whitespace rule from .gitattributes doesn't stand in the way.
+        write(repo + "/.gitattributes", "readme.md whitespace=trailing-space\n");
+        write(repo + "/readme.md", "resolved \n");
         write(repo + "/untouched.md", "not staged\n");
         click(resolve);
         QTRY_VERIFY(dialog->property("opened").toBool());
@@ -1530,7 +1532,7 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QTRY_VERIFY(backend.conflicts().isEmpty());
         QCOMPARE(git(repo, {"diff", "--cached", "--name-only"}), "readme.md\n");
-        QCOMPARE(git(repo, {"show", ":readme.md"}), "resolved\n");
+        QCOMPARE(git(repo, {"show", ":readme.md"}), "resolved \n");
         QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
         QTRY_VERIFY(dialog->property("opened").toBool());
         QCOMPARE(dialog->property("title").toString(), "Finish the Git operation first");
@@ -1538,6 +1540,7 @@ private slots:
         QTRY_VERIFY(!dialog->property("visible").toBool());
         QVERIFY(remoteHead().isEmpty());
         QVERIFY(QFile::remove(repo + "/untouched.md"));
+        QVERIFY(QFile::remove(repo + "/.gitattributes"));
         git(repo, {"merge", "--abort"});
         backend.refresh();
         QTRY_VERIFY(backend.changes().isEmpty());
@@ -1666,6 +1669,12 @@ private slots:
         QCOMPARE(accept->property("text").toString(), "Open in terminal");
         click(cancel);
         QCOMPARE(remoteHead(), remoteTip);
+        // With nothing to commit, the window offers the same review, and its
+        // key hint names the key that opens it rather than a plain pull.
+        auto *noChanges = item(window->contentItem(), "noChanges");
+        QTRY_VERIFY(noChanges && noChanges->isVisible());
+        QCOMPARE(suggestion->property("text").toString(), "Review");
+        QCOMPARE(noChanges->property("shortcut").toString(), "Ctrl+P");
     }
 
     void windowLoadsAndAnswersTheKeyboard() {
@@ -1724,6 +1733,21 @@ private slots:
             QVERIFY(output.open(QIODevice::ReadOnly));
             QCOMPARE(output.readAll(), "1\n" + repo.toUtf8() + "/readme.md\n");
             QCOMPARE(backend.includedCount(), 1);
+            output.close();
+
+            // A deleted file has nothing to open, and says nothing about it.
+            QVERIFY(output.remove());
+            QVERIFY(QFile::remove(repo + "/readme.md"));
+            backend.refresh();
+            QTRY_COMPARE(names(backend.changes(), "status"), QStringList{"D"});
+            QVERIFY(QQuickTest::qWaitForPolish(window));
+            QTest::mouseDClick(window, Qt::LeftButton, {}, changes->mapToScene(QPointF(100, 20)).toPoint());
+            QTest::qWait(300);
+            QVERIFY(!output.exists());
+            QVERIFY(backend.error().isEmpty());
+            QVERIFY(write(repo + "/readme.md", "hello\nagain\n"));
+            backend.refresh();
+            QTRY_COMPARE(names(backend.changes(), "status"), QStringList{"M"});
         }
 
         // Split mode follows the pane width without losing the user's choice.
