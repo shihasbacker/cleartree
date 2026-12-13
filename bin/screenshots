@@ -1,0 +1,145 @@
+#!/bin/bash
+set -euo pipefail
+
+# Retakes the README's screenshots from a made-up repository, offscreen, so
+# they never show your own repositories, settings or theme.
+#
+#   bin/screenshots [tag]
+#
+# Each image gets the tag in its name (today's date by default) and the README
+# is pointed at the new names: GitHub caches README images by URL, so a
+# retaken image under an old name can keep showing the old look. Needs
+# ImageMagick for the Omarchy themes image, and Omarchy's themes in
+# /usr/share/omarchy/themes.
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+tag="${1:-$(date +%Y%m%d)}"
+out="$root/docs/screenshots"
+themes=/usr/share/omarchy/themes
+"$root/bin/build" >/dev/null
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+export HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" XDG_DATA_HOME="$work/home/.local/share"
+export XDG_STATE_HOME="$work/home/.local/state" QT_QPA_PLATFORM=offscreen
+unset HYPRLAND_INSTANCE_SIGNATURE
+mkdir -p "$XDG_CONFIG_HOME/cleartree"
+
+# A small static-site generator, with a commit that isn't pushed yet and
+# three changed files.
+repo="$work/repos/lantern"
+git init -q -b main "$repo"
+git init -q --bare "$work/origin.git"
+git -C "$repo" remote add origin "$work/origin.git"
+commit() { # days ago, author, message
+    local when
+    when="$(date -d "$1 days ago" +%s) +0000"
+    git -C "$repo" add -A
+    GIT_AUTHOR_NAME="$2" GIT_AUTHOR_EMAIL="${2%% *}@example.com" GIT_AUTHOR_DATE="$when" \
+    GIT_COMMITTER_NAME="$2" GIT_COMMITTER_EMAIL="${2%% *}@example.com" GIT_COMMITTER_DATE="$when" \
+        git -C "$repo" commit -qm "$3"
+}
+mkdir -p "$repo/src" "$repo/theme"
+cat > "$repo/src/build.js" <<'EOF'
+import { readPages } from "./pages.js"
+
+export function build(dir) {
+  const pages = readPages(dir)
+  for (const page of pages)
+    page.write()
+  return pages.length
+}
+EOF
+cat > "$repo/src/pages.js" <<'EOF'
+export function readPages(dir) {
+  return dir.files("*.md").map((file) => file.page())
+}
+EOF
+commit 10 "Maya Okafor" "Start Lantern with a build step"
+printf 'dist/\nnode_modules/\n' > "$repo/.gitignore"
+commit 8 "Leo Brandt" "Ignore build output"
+printf '# Lantern\n\nRun `lantern build` to turn a folder of Markdown into a site.\n' > "$repo/README.md"
+commit 5 "Maya Okafor" "Explain how to build a site"
+printf 'body {\n  font: 16px/1.6 system-ui;\n  max-width: 42rem;\n}\n' > "$repo/theme/default.css"
+commit 3 "Ana Ruiz" "Add a default theme"
+git -C "$repo" push -qu origin main
+git -C "$repo" fetch -q
+cat > "$repo/src/feed.js" <<'EOF'
+export function feed(pages) {
+  return pages.map(({ title, url }) => ({ title, url }))
+}
+EOF
+commit 1 "Leo Brandt" "Write an RSS feed of the pages"
+rm "$repo/.gitignore"
+cat > "$repo/src/build.js" <<'EOF'
+import { readPages } from "./pages.js"
+import { feed } from "./feed.js"
+
+export function build(dir, { drafts = false } = {}) {
+  // Drafts stay out of the site unless asked for.
+  const pages = readPages(dir).filter((page) => drafts || !page.draft)
+  for (const page of pages)
+    page.write()
+  feed(pages).write("feed.xml")
+  return pages.length
+}
+EOF
+cat > "$repo/src/watch.js" <<'EOF'
+import { build } from "./build.js"
+
+export function watch(dir) {
+  dir.onChange(() => build(dir))
+}
+EOF
+printf '{"folders":["%s"],"last":"%s"}' "$work/repos" "$repo" > "$XDG_CONFIG_HOME/cleartree/settings.json"
+
+# shot <file> <appearance> [keys]: the window at 1280x800, after the keys.
+shot() {
+    echo "$2" > "$XDG_CONFIG_HOME/cleartree/appearance"
+    OMARCHY_LOOK_SCREENSHOT="$1" OMARCHY_LOOK_SIZE=1280x800 OMARCHY_LOOK_KEYS="${3:-}" OMARCHY_LOOK_DELAY_MS=2000 \
+        "$root/build/cleartree" "$repo" 2>/dev/null
+    test -s "$1"
+}
+
+# Cleartree's own palettes, with no Omarchy theme to follow.
+shot "$work/changes-light.png" light Down
+shot "$work/changes-dark.png" dark Down
+shot "$work/history.png" dark Ctrl+2
+
+# Five Omarchy themes, each in a diagonal slice of one image.
+names=("Tokyo Night" "Catppuccin Latte" "Gruvbox" "Rosé Pine" "Everforest")
+slugs=(tokyo-night catppuccin-latte gruvbox rose-pine everforest)
+current="$XDG_STATE_HOME/omarchy/current/theme"
+mkdir -p "$current"
+for i in "${!slugs[@]}"; do
+    rm -f "$current"/*
+    cp "$themes/${slugs[i]}/colors.toml" "$current/"
+    cp "$themes/${slugs[i]}"/*.mode "$current/" 2>/dev/null || true
+    shot "$work/theme-$i.png" system Down
+done
+composite=("$work/theme-0.png")
+for i in 1 2 3 4; do
+    top=$((109 + 256 * i)) bottom=$((256 * i - 108))
+    composite+=("(" "$work/theme-$i.png" "(" -size 1280x800 xc:black -fill white
+                -draw "polygon $top,0 1280,0 1280,800 $bottom,800" ")"
+                -alpha off -compose CopyOpacity -composite ")" -compose Over -composite)
+done
+# Each name centered under its slice's bottom edge.
+labels=()
+centers=(74 276 532 788 1098)
+for i in "${!names[@]}"; do
+    printf -v offset '%+d+20' $((centers[i] - 640))
+    labels+=(-annotate "$offset" "${names[i]}")
+done
+magick "${composite[@]}" -background "#16161e" -gravity North -extent 1280x864 \
+    -gravity South -font Adwaita-Sans -fill "#c0caf5" -pointsize 22 "${labels[@]}" -strip "$work/omarchy-themes.png"
+
+# Swap the old images for the new names, in the README too.
+for name in omarchy-themes changes-light changes-dark history; do
+    for old in "$out/$name".png "$out/$name"-[0-9]*.png; do
+        [[ -e "$old" ]] && rm "$old"
+    done
+    cp "$work/$name.png" "$out/$name-$tag.png"
+    sed -i -E "s#docs/screenshots/$name(-[0-9][0-9A-Za-z]*)?\.png#docs/screenshots/$name-$tag.png#g" "$root/README.md"
+done
+echo "Screenshots saved in docs/screenshots with the tag $tag."

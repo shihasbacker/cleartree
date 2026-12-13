@@ -39,6 +39,7 @@ bin/build          # build into build/
 bin/test           # build, then run every test
 bin/test -V        # the same, naming each test as it runs
 build/cleartree    # run the app you built
+bin/screenshots    # retake the README's screenshots after a visible change
 ```
 
 The tests load the real window offscreen, run git in temporary
