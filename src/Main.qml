@@ -28,6 +28,13 @@ ApplicationWindow {
     readonly property color line: Format.border(theme)
     // 0 is Changes, 1 is History.
     property int tab: 0
+    property bool preferSplit: false
+    readonly property DiffView activeDiff: tab === 1 ? commitPane.diffView
+                                           : backend.selectedStash >= 0 ? stashPane.diffView : changesDiff
+    Connections {
+        target: win.activeDiff
+        function onModePicked(sideBySide) { win.preferSplit = sideBySide }
+    }
 
     // Where the dividers were dragged to, kept for the next launch.
     Settings {
@@ -89,10 +96,22 @@ ApplicationWindow {
                                          : backend.behind > 0 ? "pull"
                                          : backend.ahead > 0 ? "push"
                                          : "fetch"
+    function reviewConflict(path) {
+        const index = backend.changes.findIndex(file => file.status === "U" && file.path === path)
+        if (index < 0) {
+            backend.openInEditor(backend.currentPath)
+            return
+        }
+        win.tab = 0
+        backend.selectChange(index)
+        changes.list.positionViewAtIndex(index, ListView.Contain)
+    }
     function runRemoteAction() {
         if (backend.busy !== "")
             return
-        if (remoteAction === "fetch")
+        if ((backend.conflicts.length || backend.operationPending || (backend.ahead && backend.behind)) && canPush)
+            confirmPush()
+        else if (remoteAction === "fetch")
             backend.fetch()
         else if (remoteAction === "pull")
             backend.pull()
@@ -107,8 +126,34 @@ ApplicationWindow {
         if (!canPush || confirm.visible)
             return
         const publish = backend.upstream === ""
-        confirm.pushTarget = { path: backend.currentPath, branch: backend.branch, remote: backend.remote,
-                               upstream: backend.upstream, ahead: backend.ahead }
+        confirm.captureBranch("push")
+        if (backend.conflicts.length) {
+            confirm.title = publish ? qsTr("Resolve conflicts before publishing") : qsTr("Resolve conflicts before pushing")
+            confirm.message = qsTr("%Ln files have unresolved conflicts. Finish resolving them before continuing.", "", backend.conflicts.length)
+            confirm.acceptText = qsTr("Review conflicts")
+            confirm.action = () => win.reviewConflict(backend.conflicts[0])
+            confirm.open()
+            return
+        }
+        if (backend.operationPending) {
+            confirm.title = qsTr("Finish the Git operation first")
+            confirm.message = qsTr("There are no unresolved files. Complete the current operation before sending commits to the remote.")
+            confirm.acceptText = qsTr("Open in terminal")
+            confirm.action = () => backend.openInTerminal(backend.currentPath)
+            confirm.open()
+            return
+        }
+        if (backend.behind > 0) {
+            const diverged = backend.ahead > 0
+            confirm.title = diverged ? qsTr("Branches have diverged") : qsTr("Pull before pushing")
+            confirm.message = diverged
+                ? qsTr("Both branches have new commits. Merge or rebase in a terminal, then try pushing again.")
+                : qsTr("Pull the new commits from “%1” before pushing.").arg(backend.upstream)
+            confirm.acceptText = diverged ? qsTr("Open in terminal") : qsTr("Pull %1").arg(backend.remote)
+            confirm.action = () => diverged ? backend.openInTerminal(backend.currentPath) : backend.pull()
+            confirm.open()
+            return
+        }
         confirm.title = publish ? qsTr("Publish branch?") : qsTr("Push commits?")
         confirm.message = publish
             ? qsTr("Publish “%1” to “%2” and track the remote branch.").arg(backend.branch).arg(backend.remote)
@@ -196,6 +241,11 @@ ApplicationWindow {
             history.focusSearch()
         }
     }
+    Shortcut {
+        sequence: "Ctrl+Shift+D"
+        enabled: !win.popupOpen && win.activeDiff.visible && win.activeDiff.canSplit
+        onActivated: win.activeDiff.pickMode(!win.preferSplit)
+    }
     Shortcut { sequence: "Ctrl+1"; onActivated: win.tab = 0 }
     Shortcut { sequence: "Ctrl+2"; onActivated: win.tab = 1 }
     Shortcut { sequence: "Ctrl+Shift+T"; enabled: backend.remote !== ""; onActivated: backend.fetch() }
@@ -231,7 +281,7 @@ ApplicationWindow {
             Rectangle {
                 id: toolbar
                 Layout.fillWidth: true
-                Layout.preferredHeight: 62
+                Layout.preferredHeight: 68
                 color: Format.chrome(theme)
 
                 // Drag the lines between the buttons to resize them.
@@ -241,7 +291,7 @@ ApplicationWindow {
                     anchors.left: parent.left
                     anchors.top: parent.top
                     anchors.bottom: parent.bottom
-                    anchors.right: settingsButton.left
+                    anchors.right: tools.left
                     orientation: Qt.Horizontal
                     handle: PaneHandle { inset: 15 }
 
@@ -299,6 +349,9 @@ ApplicationWindow {
                             if (backend.busy === "fetch") return qsTr("Fetching %1…").arg(remote)
                             if (backend.busy === "pull") return qsTr("Pulling %1…").arg(remote)
                             if (backend.busy === "push") return qsTr("Pushing to %1…").arg(remote)
+                            if (backend.conflicts.length && win.canPush) return qsTr("Review conflicts")
+                            if (backend.operationPending && win.canPush) return qsTr("Review")
+                            if (backend.ahead && backend.behind) return qsTr("Branches have diverged")
                             switch (win.remoteAction) {
                             case "none": return qsTr("No remote")
                             case "publish": return qsTr("Publish branch")
@@ -315,40 +368,30 @@ ApplicationWindow {
                     }
                     Item { SplitView.fillWidth: true }
                 }
-                // Settings, at the far end of the toolbar.
-                Rectangle {
-                    id: settingsButton
-                    objectName: "settingsButton"
+                Row {
+                    id: tools
                     anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.bottom: parent.bottom
-                    width: toolbar.height
-                    color: Format.tint(theme.foreground, settings.opened || settingsArea.containsMouse ? 0.06 : 0)
-                    Behavior on color { ColorAnimation { duration: 110 } }
-
-                    Rectangle {
-                        anchors.left: parent.left
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 1
-                        height: parent.height - 30
-                        color: win.line
+                    anchors.rightMargin: 12
+                    anchors.verticalCenter: parent.verticalCenter
+                    spacing: 4
+                    IconButton {
+                        objectName: "shortcutsButton"
+                        visible: toolbar.width >= 820
+                        implicitWidth: 36
+                        implicitHeight: 36
+                        iconName: "keyboard"
+                        iconSize: 20
+                        text: qsTr("Show or hide the shortcuts") + "  ·  F1"
+                        onClicked: help.open()
                     }
-                    Label {
-                        textFormat: Text.PlainText
-                        anchors.centerIn: parent
-                        text: "\uf423"
-                        font.family: "JetBrainsMono Nerd Font"
-                        font.pixelSize: 17
-                        color: settings.opened || settingsArea.containsMouse ? theme.accent : Format.muted(theme)
-                    }
-                    MouseArea {
-                        id: settingsArea
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        cursorShape: Qt.PointingHandCursor
-                        ToolTip.visible: containsMouse && !win.popupOpen
-                        ToolTip.delay: 500
-                        ToolTip.text: qsTr("Settings")
+                    IconButton {
+                        id: settingsButton
+                        objectName: "settingsButton"
+                        implicitWidth: 36
+                        implicitHeight: 36
+                        iconName: "settings"
+                        iconSize: 19
+                        text: qsTr("Settings")
                         onClicked: settings.open()
                     }
                 }
@@ -384,17 +427,41 @@ ApplicationWindow {
 
                         component ViewTab: Basic.TabButton {
                             id: viewTab
-                            implicitHeight: 46
+                            required property string symbol
+                            property int count: 0
+                            implicitHeight: 36
                             focusPolicy: Qt.NoFocus
                             hoverEnabled: true
                             background: Rectangle {
-                                color: viewTab.hovered && !viewTab.checked ? Format.hover(theme) : "transparent"
-                                Rectangle {
-                                    visible: viewTab.checked
-                                    anchors.bottom: parent.bottom
-                                    width: parent.width
-                                    height: 2
-                                    color: theme.accent
+                                radius: 7
+                                color: viewTab.checked ? Format.selected(theme)
+                                     : viewTab.hovered ? Format.hover(theme) : "transparent"
+                            }
+                            contentItem: Item {
+                                Row {
+                                    spacing: 7
+                                    anchors.centerIn: parent
+                                    UiIcon {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: viewTab.width > 134
+                                        name: viewTab.symbol
+                                        size: 16
+                                        color: viewTab.checked ? theme.accent : win.muted
+                                    }
+                                    Label {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        textFormat: Text.PlainText
+                                        text: viewTab.text
+                                        font.pixelSize: 14
+                                        font.weight: viewTab.checked ? Font.DemiBold : Font.Medium
+                                        color: viewTab.checked ? Format.fg(theme) : win.muted
+                                    }
+                                    Pill {
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: viewTab.count > 0
+                                        text: String(viewTab.count)
+                                        tone: viewTab.checked ? theme.accent : win.muted
+                                    }
                                 }
                             }
                         }
@@ -403,7 +470,9 @@ ApplicationWindow {
                             id: tabs
                             objectName: "tabs"
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 46
+                            Layout.preferredHeight: 56
+                            padding: 10
+                            spacing: 4
                             currentIndex: win.tab
                             onCurrentIndexChanged: win.tab = currentIndex
                             background: Rectangle {
@@ -416,42 +485,13 @@ ApplicationWindow {
                                 }
                             }
                             ViewTab {
-                                id: changesTab
-                                contentItem: Item {
-                                    implicitWidth: changesRow.implicitWidth
-                                    implicitHeight: changesRow.implicitHeight
-                                    Row {
-                                        id: changesRow
-                                        spacing: 6
-                                        anchors.centerIn: parent
-                                        Label {
-                                            textFormat: Text.PlainText
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            text: qsTr("Changes")
-                                            font.pixelSize: 14
-                                            font.weight: changesTab.checked ? Font.DemiBold : Font.Medium
-                                            color: changesTab.checked ? Format.fg(theme) : win.muted
-                                        }
-                                        Pill {
-                                            anchors.verticalCenter: parent.verticalCenter
-                                            visible: backend.changes.length > 0
-                                            text: String(backend.changes.length)
-                                            tone: changesTab.checked ? theme.accent : win.muted
-                                        }
-                                    }
-                                }
+                                text: qsTr("Changes")
+                                symbol: "changes"
+                                count: backend.changes.length
                             }
                             ViewTab {
-                                id: historyTab
-                                contentItem: Label {
-                                    textFormat: Text.PlainText
-                                    text: qsTr("History")
-                                    font.pixelSize: 14
-                                    font.weight: historyTab.checked ? Font.DemiBold : Font.Medium
-                                    color: historyTab.checked ? Format.fg(theme) : win.muted
-                                    horizontalAlignment: Text.AlignHCenter
-                                    verticalAlignment: Text.AlignVCenter
-                                }
+                                text: qsTr("History")
+                                symbol: "history"
                             }
                         }
                         StackLayout {
@@ -461,6 +501,11 @@ ApplicationWindow {
                             ChangesPane {
                                 id: changes
                                 now: win.now
+                                onHistoryRequested: index => {
+                                    backend.selectCommit(index)
+                                    win.tab = 1
+                                    history.list.positionViewAtIndex(index, ListView.Contain)
+                                }
                                 onDiscardRequested: index => win.confirmDiscard([index])
                                 onDiscardAllRequested: win.confirmDiscard([])
                                 onDropStashRequested: index => win.confirmDrop(index)
@@ -481,6 +526,21 @@ ApplicationWindow {
 
                     Item {
                         DiffView {
+                            id: changesDiff
+                            objectName: "changesDiff"
+                            workingTree: true
+                            onConflictRequested: path => win.reviewConflict(path)
+                            onResolveRequested: path => {
+                                if (confirm.visible)
+                                    return
+                                confirm.captureBranch("resolve")
+                                confirm.title = qsTr("Mark as resolved?")
+                                confirm.message = qsTr("Stage the saved version of “%1” as the resolution. If the file was deleted, Git will stage its deletion.").arg(path)
+                                confirm.acceptText = qsTr("Stage resolution")
+                                confirm.action = () => backend.markResolved(path)
+                                confirm.open()
+                            }
+                            preferSplit: win.preferSplit
                             anchors.fill: parent
                             visible: backend.changes.length > 0
                             lines: backend.diff
@@ -508,16 +568,23 @@ ApplicationWindow {
                                                              : win.remoteAction === "pull" ? "Ctrl+Shift+P"
                                                              : "Ctrl+P"
 
-                            Label {
-                                textFormat: Text.PlainText
+                            Rectangle {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: noChanges.noRepo ? "\uf401"
-                                    : win.remoteAction === "push" || win.remoteAction === "publish" ? "\uf40a"
-                                    : win.remoteAction === "pull" ? "\uf409"
-                                    : "\uf42e"
-                                font.family: "JetBrainsMono Nerd Font"
-                                font.pixelSize: 40
-                                color: noChanges.pending ? theme.accent : Format.subtle(theme)
+                                readonly property color tone: noChanges.pending || noChanges.noRepo
+                                                              ? theme.accent : theme.colors.green
+                                implicitWidth: 72
+                                implicitHeight: 72
+                                radius: 36
+                                color: Format.tint(tone, 0.11)
+                                border.color: Format.tint(tone, 0.2)
+                                UiIcon {
+                                    anchors.centerIn: parent
+                                    name: noChanges.noRepo ? "repository"
+                                        : win.remoteAction === "pull" ? "down"
+                                        : noChanges.pending ? "up" : "check"
+                                    size: 34
+                                    color: parent.tone
+                                }
                             }
                             Label {
                                 textFormat: Text.PlainText
@@ -525,7 +592,7 @@ ApplicationWindow {
                                 Layout.topMargin: 18
                                 horizontalAlignment: Text.AlignHCenter
                                 text: noChanges.noRepo ? qsTr("Pick a repository to start") : qsTr("No local changes")
-                                font.pixelSize: 19
+                                font.pixelSize: 22
                                 font.weight: Font.DemiBold
                                 color: Format.fg(theme)
                                 wrapMode: Text.Wrap
@@ -540,7 +607,9 @@ ApplicationWindow {
                                 font.pixelSize: 14
                                 lineHeight: 1.15
                                 color: win.muted
-                                text: win.remoteAction === "push" ? qsTr("You have %Ln commits that %1 doesn't have yet.", "", backend.ahead).arg(backend.remote)
+                                text: backend.operationPending && win.canPush ? qsTr("Finish the Git operation first")
+                                    : backend.ahead && backend.behind ? qsTr("Branches have diverged")
+                                    : win.remoteAction === "push" ? qsTr("You have %Ln commits that %1 doesn't have yet.", "", backend.ahead).arg(backend.remote)
                                     : win.remoteAction === "pull" ? qsTr("%1 has %Ln commits you don't have yet.", "", backend.behind).arg(backend.remote)
                                     : win.remoteAction === "publish" ? qsTr("This branch isn't on %1 yet.").arg(backend.remote)
                                     : win.remoteAction === "none" ? qsTr("There's nothing to commit.")
@@ -554,12 +623,14 @@ ApplicationWindow {
                                 visible: !noChanges.noRepo && win.remoteAction !== "none"
                                 enabled: backend.busy === ""
                                 busy: noChanges.remoteBusy
+                                cornerRadius: 8
                                 primary: noChanges.pending
                                 glyph: noChanges.remoteBusy || win.remoteAction === "fetch" ? "\uf46a"
                                      : win.remoteAction === "pull" ? "↓" : "↑"
                                 text: backend.busy === "fetch" ? qsTr("Fetching %1…").arg(backend.remote)
                                     : backend.busy === "pull" ? qsTr("Pulling %1…").arg(backend.remote)
                                     : backend.busy === "push" ? qsTr("Pushing to %1…").arg(backend.remote)
+                                    : (backend.operationPending && win.canPush) || (backend.ahead && backend.behind) ? qsTr("Review")
                                     : win.remoteAction === "push" ? qsTr("Push %1").arg(backend.remote)
                                     : win.remoteAction === "pull" ? qsTr("Pull %1").arg(backend.remote)
                                     : win.remoteAction === "publish" ? qsTr("Publish branch")
@@ -598,15 +669,33 @@ ApplicationWindow {
                                 Layout.topMargin: 22
                                 visible: noChanges.noRepo
                                 primary: true
-                                glyph: "\uf401"
+                                iconName: "repository"
                                 text: qsTr("Choose a repository")
                                 onClicked: repositories.open()
                             }
                         }
                     }
-                    CommitPane { id: commitPane; now: win.now }
+                    CommitPane {
+                        id: commitPane
+                        onUndoRequested: sha => {
+                            if (confirm.visible || backend.undoableCommit !== sha)
+                                return
+                            const draft = backend.draft()
+                            confirm.captureBranch("undo")
+                            confirm.title = qsTr("Undo local commit?")
+                            confirm.message = qsTr("Move “%1” back one commit. Your files and staged changes stay intact.").arg(backend.branch)
+                                + " " + (draft.summary || draft.description ? qsTr("Your existing draft will be kept.")
+                                                                           : qsTr("The commit message will become your draft."))
+                            confirm.acceptText = qsTr("Undo commit")
+                            confirm.action = () => backend.undoCommit(sha)
+                            confirm.open()
+                        }
+                        now: win.now
+                        diffView.preferSplit: win.preferSplit
+                    }
                     CommitPane {
                         id: stashPane
+                        diffView.preferSplit: win.preferSplit
                         objectName: "stashPane"
                         stash: true
                         now: win.now
@@ -889,6 +978,10 @@ ApplicationWindow {
     }
     Connections {
         target: backend
+        function onCommitUndone() {
+            backend.selectStash(-1)
+            win.tab = 0
+        }
         function onRootsChanged() { win.welcomeIfNeeded() }
     }
 
@@ -917,14 +1010,26 @@ ApplicationWindow {
         property string acceptText
         property var action: null
         // A refresh while the dialog is open can change the branch or destination.
-        property var pushTarget: null
-        readonly property bool stalePush: pushTarget !== null && (backend.detached || backend.unborn
-            || backend.currentPath !== pushTarget.path || backend.branch !== pushTarget.branch
-            || backend.remote !== pushTarget.remote || backend.upstream !== pushTarget.upstream
-            || backend.ahead !== pushTarget.ahead)
-        onStalePushChanged: if (stalePush && visible) reject()
+        property var branchTarget: null
+        function captureBranch(kind) {
+            branchTarget = { kind, path: backend.currentPath, branch: backend.branch, remote: backend.remote,
+                             upstream: backend.upstream, ahead: backend.ahead, behind: backend.behind,
+                             pending: backend.operationPending, head: backend.head, conflicts: backend.conflicts.slice() }
+        }
+        readonly property bool pushing: branchTarget?.kind === "push"
+        readonly property bool undoing: branchTarget?.kind === "undo"
+        readonly property var tip: backend.commits[0]?.sha === backend.head ? backend.commits[0] : null
+        readonly property bool staleTarget: branchTarget !== null && (
+            (undoing && (backend.undoableCommit !== branchTarget.head || backend.commitInfo.sha !== branchTarget.head))
+            || (pushing && (backend.detached || backend.unborn))
+            || backend.currentPath !== branchTarget.path || backend.branch !== branchTarget.branch
+            || backend.remote !== branchTarget.remote || backend.upstream !== branchTarget.upstream
+            || backend.ahead !== branchTarget.ahead || backend.behind !== branchTarget.behind || backend.head !== branchTarget.head
+            || backend.operationPending !== branchTarget.pending
+            || backend.conflicts.join("\0") !== branchTarget.conflicts.join("\0"))
+        onStaleTargetChanged: if (staleTarget && visible) reject()
         anchors.centerIn: Overlay.overlay
-        width: Math.min(460, win.width - 48)
+        width: Math.min(branchTarget ? 510 : 460, win.width - 48)
         modal: true
         Overlay.modal: Rectangle { color: Format.scrim(theme) }
         focus: true
@@ -933,25 +1038,145 @@ ApplicationWindow {
         // Every confirmation guards something hard to undo (a push, a discard,
         // a deleted stash), so a stray Space or Enter lands on Cancel.
         onOpened: cancelButton.forceActiveFocus()
-        onAccepted: if (action && !stalePush) action()
+        onAccepted: if (action && !staleTarget) action()
         onClosed: {
             action = null
-            pushTarget = null
+            branchTarget = null
         }
 
-        Label {
-            textFormat: Text.PlainText
-            LayoutMirroring.enabled: win.rightToLeft
+        ColumnLayout {
             width: confirm.availableWidth
-            text: confirm.message
-            wrapMode: Text.Wrap
-            color: win.muted
+            spacing: 16
+            LayoutMirroring.enabled: win.rightToLeft
+            LayoutMirroring.childrenInherit: true
+            Label {
+                textFormat: Text.PlainText
+                Layout.fillWidth: true
+                text: confirm.message
+                wrapMode: Text.Wrap
+                maximumLineCount: confirm.branchTarget ? 5 : 2147483647
+                elide: Text.ElideRight
+                color: win.muted
+            }
+            RowLayout {
+                visible: confirm.pushing && !backend.operationPending && backend.behind > 0 && !backend.conflicts.length
+                Layout.fillWidth: true
+                spacing: 10
+                UiIcon { name: "branch"; color: theme.accent }
+                Label {
+                    textFormat: Text.PlainText
+                    Layout.fillWidth: true
+                    text: backend.upstream
+                    elide: Text.ElideMiddle
+                    color: Format.fg(theme)
+                    font.weight: Font.DemiBold
+                }
+                Pill { visible: backend.ahead > 0; text: qsTr("%L1 ahead").arg(backend.ahead); tone: theme.colors.green }
+                Pill { text: qsTr("%L1 behind").arg(backend.behind); tone: theme.colors.yellow }
+            }
+            // Review the exact tip before it leaves this machine.
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: commitPreview.implicitHeight + 24
+                visible: confirm.undoing || (confirm.pushing && !backend.operationPending && !backend.behind && !backend.conflicts.length && !!confirm.tip)
+                radius: 10
+                color: Format.inputBg(theme)
+                border.color: Format.border(theme)
+                RowLayout {
+                    id: commitPreview
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    spacing: 12
+                    UiIcon {
+                        name: "commit"
+                        size: 20
+                        color: theme.accent
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 5
+                        Label {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: confirm.undoing ? (backend.commitInfo.summary || "") : (confirm.tip?.summary || "")
+                            font.pixelSize: 14
+                            font.weight: Font.DemiBold
+                            color: Format.fg(theme)
+                            wrapMode: Text.Wrap
+                            maximumLineCount: 2
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: backend.head.slice(0, 8) + "  ·  " + backend.branch
+                            font.family: "monospace"
+                            font.pixelSize: 12
+                            color: win.muted
+                            elide: Text.ElideMiddle
+                        }
+                    }
+                    ActionButton {
+                        objectName: "reviewCommit"
+                        visible: confirm.pushing
+                        cornerRadius: 8
+                        text: qsTr("Review")
+                        onClicked: {
+                            confirm.reject()
+                            backend.selectCommit(0)
+                            win.tab = 1
+                            history.list.positionViewAtBeginning()
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(conflicts.count, 4) * 42 + 8
+                visible: conflicts.count > 0
+                radius: 10
+                color: Format.inputBg(theme)
+                border.color: Format.border(theme)
+                ListView {
+                    id: conflicts
+                    objectName: "conflictFiles"
+                    anchors.fill: parent
+                    anchors.margins: 4
+                    clip: true
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.vertical: ScrollBar {}
+                    model: confirm.pushing ? confirm.branchTarget.conflicts : []
+                    delegate: Basic.AbstractButton {
+                        id: conflict
+                        required property string modelData
+                        width: ListView.view.width
+                        height: 42
+                        hoverEnabled: true
+                        horizontalPadding: 10
+                        Accessible.name: modelData
+                        onClicked: {
+                            confirm.reject()
+                            win.reviewConflict(modelData)
+                        }
+                        background: Rectangle {
+                            radius: 7
+                            color: conflict.hovered || conflict.visualFocus ? Format.hover(theme) : "transparent"
+                        }
+                        contentItem: RowLayout {
+                            spacing: 10
+                            StatusBadge { status: "U" }
+                            FilePath { Layout.fillWidth: true; path: conflict.modelData; emphasized: true }
+                            UiIcon { name: "chevron"; rotation: -90; color: win.muted; size: 16 }
+                        }
+                    }
+                }
+            }
         }
         footer: DialogButtonBox {
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
-            horizontalPadding: confirm.pushTarget ? confirm.leftPadding : 8
-            bottomPadding: confirm.pushTarget ? 12 : 0
+            horizontalPadding: confirm.branchTarget ? confirm.leftPadding : 8
+            bottomPadding: confirm.branchTarget ? 12 : 0
             background: null
             Button {
                 id: cancelButton
@@ -964,8 +1189,8 @@ ApplicationWindow {
             DialogAction {
                 objectName: "confirmAccept"
                 text: confirm.acceptText
-                enabled: !confirm.pushTarget || (win.canPush && !confirm.stalePush)
-                outlined: confirm.pushTarget !== null
+                enabled: !confirm.branchTarget || (!confirm.staleTarget && backend.busy === "" && (!confirm.pushing || win.canPush))
+                outlined: confirm.branchTarget !== null
                 DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
             }
         }
@@ -976,6 +1201,9 @@ ApplicationWindow {
         objectName: "pushError"
         property string details
         property string destination
+        property string failedPath
+        property string failedRemote
+        readonly property bool rejected: /non-fast-forward|fetch first/i.test(details)
         anchors.centerIn: Overlay.overlay
         width: Math.min(480, win.width - 48)
         modal: true
@@ -987,7 +1215,9 @@ ApplicationWindow {
         onClosed: details = ""
         Connections {
             target: backend
-            function onPushFailed(publishing, branch, remote, details) {
+            function onPushFailed(repo, publishing, branch, remote, details) {
+                pushError.failedPath = repo
+                pushError.failedRemote = remote
                 pushError.title = publishing ? qsTr("Publish failed") : qsTr("Push failed")
                 pushError.destination = branch + "  →  " + remote
                 pushError.details = details || qsTr("Git exited without an error message.")
@@ -1011,7 +1241,8 @@ ApplicationWindow {
                 textFormat: Text.PlainText
                 Layout.fillWidth: true
                 visible: text !== ""
-                text: win.hint(pushError.details)
+                text: pushError.rejected ? qsTr("The remote branch has changes you don’t have. Fetch to update its status without changing your files.")
+                                         : win.hint(pushError.details)
                 color: win.muted
                 wrapMode: Text.Wrap
             }
@@ -1048,6 +1279,18 @@ ApplicationWindow {
             bottomPadding: 12
             background: null
             DialogAction {
+                objectName: "fetchAfterRejection"
+                visible: pushError.rejected && pushError.failedPath === backend.currentPath
+                         && pushError.failedRemote === backend.remote
+                enabled: backend.busy === ""
+                text: qsTr("Fetch %1").arg(pushError.failedRemote)
+                DialogButtonBox.buttonRole: DialogButtonBox.ActionRole
+                onClicked: {
+                    pushError.close()
+                    backend.fetch()
+                }
+            }
+            DialogAction {
                 id: dismissError
                 text: qsTr("Dismiss")
                 DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
@@ -1057,6 +1300,7 @@ ApplicationWindow {
 
     Popup {
         id: help
+        readonly property int keyHeight: win.height < 570 ? 22 : 24
         objectName: "help"
         anchors.centerIn: Overlay.overlay
         modal: true
@@ -1066,7 +1310,7 @@ ApplicationWindow {
         background: PopupFrame {}
 
         ColumnLayout {
-            spacing: Math.min(8, Math.max(1, Math.floor((win.height - 506) / 18)))
+            spacing: Math.min(8, Math.max(1, Math.floor((win.height - 2 * help.padding - 20 * help.keyHeight - 16) / 19)))
             LayoutMirroring.enabled: win.rightToLeft
             LayoutMirroring.childrenInherit: true
 
@@ -1077,6 +1321,7 @@ ApplicationWindow {
                     { keys: "Ctrl+E", action: qsTr("Choose a worktree") },
                     { keys: "Ctrl+Shift+N", action: qsTr("New branch") },
                     { keys: "Ctrl+1 / Ctrl+2", action: qsTr("Changes / History") },
+                    { keys: "Ctrl+Shift+D", action: qsTr("Switch diff layout") },
                     { keys: "Ctrl+F", action: qsTr("Search commits") },
                     { keys: "↑ ↓", action: qsTr("Move through files or commits") },
                     { keys: "Space", action: qsTr("Tick or untick the file for the commit") },
@@ -1102,7 +1347,7 @@ ApplicationWindow {
                         Rectangle {
                             id: keyBadge
                             implicitWidth: keyLabel.implicitWidth + 14
-                            implicitHeight: 24
+                            implicitHeight: help.keyHeight
                             radius: Math.min(4, theme.radius)
                             color: Format.panel(theme)
                             border.width: 1

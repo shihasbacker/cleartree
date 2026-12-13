@@ -292,6 +292,48 @@ private slots:
         QCOMPARE(note, QString("empty"));
     }
 
+    void splitDiffKeepsBothSidesAndHunkBoundaries() {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQml
+            import "Format.js" as Format
+            QtObject {
+                property var lines
+                readonly property var rows: Format.splitDiff(lines)
+            }
+        )", QUrl("qrc:/Test.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QString note;
+        const auto input = Backend::parseDiff(
+            "@@ -1,3 +1,4 @@\n same\n-old\n+new\n+extra\n end\n"
+            "@@ -15,2 +16 @@\n-first\n-second\n+last\n\\ No newline at end of file\n"
+            "@@ -22 +22 @@\n-left\n\\ No newline at end of file\n+right\n", &note);
+        QScopedPointer<QObject> diff(component.createWithInitialProperties({{"lines", input}}));
+        QVERIFY(diff);
+        const auto rows = diff->property("rows").value<QJSValue>();
+        QCOMPARE(rows.property("length").toInt(), 11);
+        auto text = [&](int index, const QString &side) {
+            return rows.property(index).property(side).property("t").toString();
+        };
+        QCOMPARE(rows.property(0).property("k").toString(), "h");
+        QCOMPARE(text(1, "left"), "same");
+        QCOMPARE(text(1, "right"), "same");
+        QCOMPARE(text(2, "left"), "old");
+        QCOMPARE(text(2, "right"), "new");
+        QVERIFY(rows.property(3).property("left").isUndefined());
+        QCOMPARE(text(3, "right"), "extra");
+        QCOMPARE(rows.property(5).property("k").toString(), "h");
+        QCOMPARE(text(6, "left"), "first");
+        QCOMPARE(text(6, "right"), "last");
+        QCOMPARE(text(7, "left"), "second");
+        QCOMPARE(text(7, "right"), "No newline at end of file");
+        QCOMPARE(text(9, "left"), "left");
+        QCOMPARE(text(9, "right"), "right");
+        QCOMPARE(text(10, "left"), "No newline at end of file");
+        QVERIFY(rows.property(10).property("right").isUndefined());
+    }
+
     void diffHighlightsWordsWithinRelatedLines() {
         QString note;
         const auto rows = Backend::parseDiff(
@@ -669,6 +711,75 @@ private slots:
         QTRY_VERIFY(output.size() > 0);
         QVERIFY(output.open(QIODevice::ReadOnly));
         QCOMPARE(output.readAll(), "-e\nnvim\n" + folder.toUtf8() + "\n");
+        QVERIFY(output.remove());
+        const auto file = folder + "/a file & $name.txt";
+        QVERIFY(write(file, "text\n"));
+        backend.openInEditor(file);
+        QTRY_VERIFY_WITH_TIMEOUT(output.size() > 0, 1500);
+        QVERIFY(output.open(QIODevice::ReadOnly));
+        QCOMPARE(output.readAll(), "-e\nnvim\n" + file.toUtf8() + "\n");
+    }
+
+    void undoKeepsTheIndexWorktreeAndMessage() {
+        QTemporaryDir dir;
+        const QString repo = makeRepository(dir.filePath("project"));
+        const auto first = git(repo, {"rev-parse", "HEAD"});
+        write(repo + "/readme.md", "committed\n");
+        git(repo, {"commit", "-qam", "Improve the guide", "-m", "Add examples."});
+        const QString sha = QString::fromUtf8(git(repo, {"rev-parse", "HEAD"}).trimmed());
+        write(repo + "/later.txt", "staged\n");
+        git(repo, {"add", "later.txt"});
+        write(repo + "/later.txt", "unstaged\n");
+        const auto index = git(repo, {"ls-files", "--stage"});
+        const auto edits = git(repo, {"diff"});
+
+        Backend backend({dir.path()}, dir.filePath("settings.json"));
+        QTRY_COMPARE(backend.commitInfo().value("sha").toString(), sha);
+        QCOMPARE(backend.undoableCommit(), sha);
+        backend.undoCommit(sha);
+        QTRY_COMPARE(backend.busy(), QString());
+        QVERIFY2(backend.error().isEmpty(), qPrintable(backend.error()));
+        QCOMPARE(git(repo, {"rev-parse", "HEAD"}), first);
+        QCOMPARE(git(repo, {"ls-files", "--stage"}), index);
+        QCOMPARE(git(repo, {"diff"}), edits);
+        QCOMPARE(backend.draft().value("summary").toString(), "Improve the guide");
+        QCOMPARE(backend.draft().value("description").toString(), "Add examples.");
+        QTRY_COMPARE(backend.changes().size(), 2);
+        QVERIFY(backend.undoableCommit().isEmpty());
+    }
+
+    void undoRechecksBranchAndFetchedRemotes() {
+        QTemporaryDir dir;
+        const QString repo = makeRepository(dir.filePath("project"));
+        git(repo, {"commit", "--allow-empty", "-qm", "Second"});
+        const auto sha = QString::fromLatin1(git(repo, {"rev-parse", "HEAD"}).trimmed());
+        Backend backend({dir.path()}, dir.filePath("settings.json"));
+        QTRY_COMPARE(backend.commitInfo().value("sha").toString(), sha);
+        backend.updateDraft("In progress", "Keep this");
+
+        // Another client switched branches without changing the tip.
+        git(repo, {"switch", "-qc", "side"});
+        backend.undoCommit(sha);
+        QTRY_COMPARE(backend.busy(), QString());
+        QCOMPARE(git(repo, {"rev-parse", "main"}).trimmed(), sha.toLatin1());
+        QTRY_COMPARE(backend.branch(), "side");
+        backend.clearError();
+
+        // A fetch while the dialog is open reveals the tip on another remote.
+        git(repo, {"update-ref", "refs/remotes/second/topic", sha});
+        backend.undoCommit(sha);
+        QTRY_COMPARE(backend.busy(), QString());
+        QCOMPARE(git(repo, {"rev-parse", "HEAD"}).trimmed(), sha.toLatin1());
+        QTRY_VERIFY(backend.undoableCommit().isEmpty());
+        git(repo, {"update-ref", "-d", "refs/remotes/second/topic"});
+        backend.switchBranch("main", false);
+        QTRY_COMPARE(backend.branch(), "main");
+        QTRY_COMPARE(backend.undoableCommit(), sha);
+        backend.undoCommit(sha);
+        QTRY_COMPARE(backend.busy(), QString());
+        QTRY_COMPARE(backend.commits().size(), 1);
+        QCOMPARE(backend.draft().value("summary").toString(), "In progress");
+        QCOMPARE(backend.draft().value("description").toString(), "Keep this");
     }
 
     void commitsOnlyTheTickedFiles() {
@@ -1383,6 +1494,54 @@ private slots:
         QVERIFY(actions.isEmpty());
         QVERIFY(remoteHead().isEmpty());
 
+        // Publishing with unresolved files leads to the conflict, never a push.
+        git(repo, {"switch", "-qc", "other"});
+        write(repo + "/readme.md", "other\n");
+        git(repo, {"commit", "-qam", "Other"});
+        git(repo, {"switch", "-q", "main"});
+        write(repo + "/readme.md", "mine\n");
+        git(repo, {"commit", "-qam", "Mine"});
+        QCOMPARE(QProcess::execute("git", {"-C", repo, "merge", "--no-commit", "other"}), 1);
+        backend.refresh();
+        QTRY_COMPARE(names(backend.changes(), "status"), QStringList{"U"});
+        click(toolbar);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(accept->property("text").toString(), "Review conflicts");
+        click(accept);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(window->property("tab").toInt(), 0);
+        QCOMPARE(backend.selectedChange(), 0);
+        QVERIFY(actions.isEmpty());
+        QVERIFY(remoteHead().isEmpty());
+        auto *resolve = item(window->contentItem(), "markResolved");
+        QVERIFY(resolve && resolve->isVisible());
+        click(resolve);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        click(accept);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(!backend.error().isEmpty());
+        QVERIFY(!git(repo, {"ls-files", "-u"}).isEmpty());
+        backend.clearError();
+        write(repo + "/readme.md", "resolved\n");
+        write(repo + "/untouched.md", "not staged\n");
+        click(resolve);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        click(accept);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_VERIFY(backend.conflicts().isEmpty());
+        QCOMPARE(git(repo, {"diff", "--cached", "--name-only"}), "readme.md\n");
+        QCOMPARE(git(repo, {"show", ":readme.md"}), "resolved\n");
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("title").toString(), "Finish the Git operation first");
+        click(cancel);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QVERIFY(remoteHead().isEmpty());
+        QVERIFY(QFile::remove(repo + "/untouched.md"));
+        git(repo, {"merge", "--abort"});
+        backend.refresh();
+        QTRY_VERIFY(backend.changes().isEmpty());
+
         // A fast rejection can arrive while the confirmation is still closing.
         auto *failure = window->findChild<QObject *>("pushError");
         QVERIFY(failure);
@@ -1423,6 +1582,34 @@ private slots:
         git(repo, {"commit", "--allow-empty", "-qm", "Second"});
         backend.refresh();
         QTRY_COMPARE(backend.ahead(), 1);
+        // The preview leads to the exact local commit, where Undo asks first.
+        click(toolbar);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *preview = item(dialog->property("contentItem").value<QQuickItem *>(), "reviewCommit");
+        QVERIFY(preview && preview->isVisible());
+        click(preview);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QTRY_COMPARE(window->property("tab").toInt(), 1);
+        auto *undo = item(window->contentItem(), "undoCommit");
+        QVERIFY(undo && undo->isVisible());
+        click(undo);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("title").toString(), "Undo local commit?");
+        QVERIFY(cancel->hasActiveFocus());
+        click(cancel);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(backend.ahead(), 1);
+        click(undo);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        click(accept);
+        QTRY_COMPARE(backend.ahead(), 0);
+        QTRY_COMPARE(window->property("tab").toInt(), 0);
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        QCOMPARE(git(repo, {"rev-parse", "HEAD"}), first);
+        QCOMPARE(backend.draft().value("summary").toString(), "Second");
+        git(repo, {"commit", "--allow-empty", "-qm", "Second"});
+        backend.refresh();
+        QTRY_COMPARE(backend.ahead(), 1);
         rejectPush("Push failed");
         QCOMPARE(remoteHead(), first);
         actions.clear();
@@ -1452,6 +1639,33 @@ private slots:
         QTRY_COMPARE(backend.ahead(), 0);
         QCOMPARE(remoteHead(), git(repo, {"rev-parse", "HEAD"}));
         QVERIFY(backend.error().isEmpty());
+
+        QTRY_VERIFY(!dialog->property("visible").toBool());
+        // A remote commit arriving after the last fetch is a rejected push,
+        // not a local file conflict. Fetch brings the warning into the preview.
+        const QString other = dir.filePath("other");
+        git(dir.path(), {"clone", "-q", remote, other});
+        git(other, {"commit", "--allow-empty", "-qm", "Remote only"});
+        git(other, {"push", "-q"});
+        const auto remoteTip = remoteHead();
+        git(repo, {"commit", "--allow-empty", "-qm", "Local only"});
+        backend.refresh();
+        QTRY_COMPARE(backend.ahead(), 1);
+        click(toolbar);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        click(accept);
+        QTRY_VERIFY(failure->property("opened").toBool());
+        auto *fetch = item(failure->property("footer").value<QQuickItem *>(), "fetchAfterRejection");
+        QVERIFY(fetch && fetch->isVisible());
+        click(fetch);
+        QTRY_COMPARE(backend.behind(), 1);
+        QTRY_VERIFY(!failure->property("visible").toBool());
+        QTest::keyClick(window, Qt::Key_P, Qt::ControlModifier);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        QCOMPARE(dialog->property("title").toString(), "Branches have diverged");
+        QCOMPARE(accept->property("text").toString(), "Open in terminal");
+        click(cancel);
+        QCOMPARE(remoteHead(), remoteTip);
     }
 
     void windowLoadsAndAnswersTheKeyboard() {
@@ -1495,6 +1709,41 @@ private slots:
         QTRY_COMPARE(changes->property("count").toInt(), 1);
         QTRY_VERIFY(item(window->contentItem(), "diffLines")->property("count").toInt() > 0);
 
+        // A double-click opens the actual working file, without toggling inclusion.
+        {
+            const auto previous = qgetenv("PATH");
+            const auto reset = qScopeGuard([&] { qputenv("PATH", previous); });
+            const QString editor = dir.filePath("omarchy-launch-editor");
+            QVERIFY(write(editor, "#!/bin/sh\nprintf '%s\\n' \"$#\" \"$1\" > \"$0.out\"\n"));
+            QVERIFY(QFile::setPermissions(editor, QFile::ReadOwner | QFile::ExeOwner));
+            qputenv("PATH", dir.path().toUtf8() + ":" + previous);
+            QVERIFY(QQuickTest::qWaitForPolish(window));
+            QTest::mouseDClick(window, Qt::LeftButton, {}, changes->mapToScene(QPointF(100, 20)).toPoint());
+            QFile output(editor + ".out");
+            QTRY_VERIFY_WITH_TIMEOUT(output.size() > 0, 1500);
+            QVERIFY(output.open(QIODevice::ReadOnly));
+            QCOMPARE(output.readAll(), "1\n" + repo.toUtf8() + "/readme.md\n");
+            QCOMPARE(backend.includedCount(), 1);
+        }
+
+        // Split mode follows the pane width without losing the user's choice.
+        auto *changesDiff = item(window->contentItem(), "changesDiff");
+        QVERIFY(changesDiff);
+        auto *splitMode = item(changesDiff, "splitMode");
+        QVERIFY(splitMode && splitMode->isVisible());
+        const QSize originalSize = window->size();
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          splitMode->mapToScene(QPointF(splitMode->width() / 2, splitMode->height() / 2)).toPoint());
+        QTRY_VERIFY(changesDiff->property("split").toBool());
+        window->resize(720, 520);
+        QTRY_VERIFY(!changesDiff->property("split").toBool());
+        QVERIFY(!splitMode->isVisible());
+        window->resize(originalSize);
+        QTRY_VERIFY(changesDiff->property("split").toBool());
+        QTest::keyClick(window, Qt::Key_D, Qt::ControlModifier | Qt::ShiftModifier);
+        QTRY_VERIFY(!changesDiff->property("split").toBool());
+
         // The button names the target branch directly.
         auto *button = item(window->contentItem(), "commitButton");
         QVERIFY(button);
@@ -1530,6 +1779,17 @@ private slots:
         QVERIFY(backend.draft().isEmpty());
         QTRY_VERIFY(item(window->contentItem(), "noChanges")->property("visible").toBool());
         window->contentItem()->forceActiveFocus();
+
+        auto *recent = item(window->contentItem(), "recentCommits");
+        QVERIFY(recent);
+        QTRY_COMPARE(recent->property("count").toInt(), 2);
+        QVERIFY(QQuickTest::qWaitForPolish(window));
+        QTest::mouseClick(window, Qt::LeftButton, {}, recent->mapToScene(QPointF(80, 85)).toPoint());
+        QTRY_COMPARE(window->property("tab").toInt(), 1);
+        QTRY_COMPARE(backend.selectedCommit(), 1);
+        QTRY_COMPARE(item(window->contentItem(), "commitSummary")->property("text").toString(), QString("First"));
+        QTest::keyClick(window, Qt::Key_1, Qt::ControlModifier);
+        backend.selectCommit(0);
 
         // The lines between the panes, and between the toolbar's buttons,
         // move with the mouse — including several pixels to either side of the
@@ -1867,6 +2127,10 @@ private slots:
         QTRY_VERIFY(!repositories->property("visible").toBool());
 
         auto *help = window->findChild<QObject *>("help");
+        clickCenter(item(window->contentItem(), "shortcutsButton"));
+        QTRY_VERIFY(help->property("opened").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!help->property("visible").toBool());
         QTest::keyClick(window, Qt::Key_F1);
         QTRY_VERIFY(help->property("opened").toBool());
         // A Material popup animates out: `opened` drops at once, `visible` after.

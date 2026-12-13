@@ -110,3 +110,31 @@ function folder(group) {
 function base(path) {
     return String(path).split("/").pop()
 }
+
+// A replacement is a run of deletions followed by a run of additions.
+// Zip only within that run. A missing newline belongs to the preceding side.
+function splitDiff(lines) {
+    const rows = []
+    for (let i = 0; i < lines.length;) {
+        const line = lines[i]
+        if (line.k !== "-" && line.k !== "+") {
+            rows.push(line.k === "h" ? line : { left: line, right: line })
+            ++i
+            continue
+        }
+        const old = [], next = []
+        while (i < lines.length && lines[i].k === "-") {
+            old.push(lines[i++])
+            if (i < lines.length && lines[i].k === "\\")
+                old.push(lines[i++])
+        }
+        while (i < lines.length && lines[i].k === "+") {
+            next.push(lines[i++])
+            if (i < lines.length && lines[i].k === "\\")
+                next.push(lines[i++])
+        }
+        for (let j = 0; j < Math.max(old.length, next.length); ++j)
+            rows.push({ left: old[j], right: next[j] })
+    }
+    return rows
+}

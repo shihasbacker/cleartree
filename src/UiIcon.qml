@@ -28,6 +28,16 @@ Item {
             PathSvg {
                 path: {
                     switch (icon.name) {
+                    case "warning": return "M10.4 4 Q12 1 13.6 4 L22 19 Q23 21 20.5 21 H3.5 Q1 21 2 19 Z M12 9 V13.5 M12 17 h0.1"
+                    case "history": return "M3 5 V10 H8 M3 10 A9 9 0 1 1 4 16 M12 7 V12 L15.5 14"
+                    case "changes": return "M4 3 H20 V21 H4 Z M9 8 H15 M12 5 V11 M9 16 H15"
+                    case "unified": return "M3 4 H21 V20 H3 Z M3 12 H21"
+                    case "split": return "M3 4 H21 V20 H3 Z M12 4 V20"
+                    case "keyboard": return "M4 5 H20 Q22 5 22 7 V17 Q22 19 20 19 H4 Q2 19 2 17 V7 Q2 5 4 5 Z M6 9 h.1 M10 9 h.1 M14 9 h.1 M18 9 h.1 M6 12 h.1 M10 12 h.1 M14 12 h.1 M18 12 h.1 M9 15.5 H15"
+                    case "settings": return "M10 2 H14 L15 5 L17 6 L20 5.5 L22 9 L20 11 V13 L22 15 L20 18.5 L17 18 L15 19 L14 22 H10 L9 19 L7 18 L4 18.5 L2 15 L4 13 V11 L2 9 L4 5.5 L7 6 L9 5 Z M15.5 12 A3.5 3.5 0 1 1 8.5 12 A3.5 3.5 0 1 1 15.5 12"
+                    case "document": return "M5 2.5 H14 L19 7.5 V21.5 H5 Z M14 3 V8 H19 M8.5 12 H15.5 M8.5 16 H13"
+                    case "braces": return "M9 3 Q6 3 6 6 V9 Q6 12 3 12 Q6 12 6 15 V18 Q6 21 9 21 M15 3 Q18 3 18 6 V9 Q18 12 21 12 Q18 12 18 15 V18 Q18 21 15 21"
+                    case "image": return "M3 4 H21 V20 H3 Z M3 17 L8 12 L12 16 L16 11 L21 16 M11 9 A1.4 1.4 0 1 1 8.2 9 A1.4 1.4 0 1 1 11 9"
                     case "folder": return "M2 6 Q2 4 4 4 H9 L12 7 H20 Q22 7 22 9 V18 Q22 20 20 20 H4 Q2 20 2 18 Z M2 10 H22"
                     case "git": return "M10.6 1.6 Q12 .2 13.4 1.6 L22.4 10.6 Q23.8 12 22.4 13.4 L13.4 22.4 Q12 23.8 10.6 22.4 L1.6 13.4 Q.2 12 1.6 10.6 L7.1 5.1 L10 8 A2.2 2.2 0 0 0 11 11 V15 A2.2 2.2 0 1 0 13 15 V11 L14.5 12.5 A2.2 2.2 0 1 0 16 11 L14 9 A2.2 2.2 0 0 0 11.5 6.5 L8.6 3.6 Z"
                     case "link": return "M10 14 L14 10 M9 9 L5 13 A4.25 4.25 0 0 0 11 19 L14 16 M10 8 L13 5 A4.25 4.25 0 0 1 19 11 L16 14"

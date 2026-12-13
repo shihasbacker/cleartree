@@ -45,6 +45,10 @@ class Backend : public QObject {
     // That repository and all of its worktrees, main one first, as entries
     // of the full list (whether or not the repository list shows them).
     Q_PROPERTY(QVariantList worktrees READ worktrees NOTIFY worktreesChanged)
+    Q_PROPERTY(bool operationPending READ operationPending NOTIFY statusChanged)
+    Q_PROPERTY(QStringList conflicts READ conflicts NOTIFY statusChanged)
+    Q_PROPERTY(QString head READ head NOTIFY statusChanged)
+    Q_PROPERTY(QString undoableCommit READ undoableCommit NOTIFY statusChanged)
     Q_PROPERTY(QString branch READ branch NOTIFY statusChanged)
     Q_PROPERTY(QString upstream READ upstream NOTIFY statusChanged)
     Q_PROPERTY(QString remote READ remote NOTIFY statusChanged)
@@ -109,6 +113,10 @@ public:
     QString currentName() const;
     QString repositoryPath() const { return m_repositoryPath; }
     QVariantList worktrees() const;
+    bool operationPending() const { return m_operationPending; }
+    QStringList conflicts() const { return m_conflicts; }
+    QString head() const { return m_head; }
+    QString undoableCommit() const { return m_undoableCommit; }
     QString branch() const { return m_branch; }
     QString upstream() const { return m_upstream; }
     QString remote() const { return m_remote; }
@@ -183,6 +191,8 @@ public:
     Q_INVOKABLE void setIncluded(int index, bool included);
     Q_INVOKABLE void setAllIncluded(bool included);
     Q_INVOKABLE void commit(const QString &summary, const QString &description);
+    Q_INVOKABLE void markResolved(const QString &path);
+    Q_INVOKABLE void undoCommit(const QString &sha);
     Q_INVOKABLE void selectCommit(int index);
     Q_INVOKABLE void selectCommitFile(int index);
     Q_INVOKABLE void switchBranch(const QString &name, bool remote);
@@ -205,6 +215,7 @@ public:
     Q_INVOKABLE void discardChange(int index);
     Q_INVOKABLE void discardAll();
     Q_INVOKABLE void copyText(const QString &text);
+    Q_INVOKABLE void openChangedFile(const QString &path);
     Q_INVOKABLE void openInEditor(const QString &path);
     Q_INVOKABLE void openInTerminal(const QString &path);
     Q_INVOKABLE QVariantMap draft() const { return m_draft; }
@@ -218,7 +229,8 @@ public:
 
     // Parsers, public so the tests can feed them git's output directly.
     struct Status {
-        QString branch, upstream;
+        QString head, branch, upstream;
+        QStringList conflicts;
         bool detached = false, unborn = false;
         int ahead = 0, behind = 0;
         QVariantList changes;
@@ -261,9 +273,10 @@ signals:
     void commitDiffChanged();
     void busyChanged();
     void errorChanged();
-    void pushFailed(bool publishing, const QString &branch, const QString &remote, const QString &details);
+    void pushFailed(const QString &repo, bool publishing, const QString &branch, const QString &remote, const QString &details);
     // A commit went in.
     void committed();
+    void commitUndone();
     void stashesChanged();
     void selectedStashChanged();
     void stashInfoChanged();
@@ -279,6 +292,7 @@ private:
     void fail(const QString &message);
     void setBusy(const QString &busy);
     void loadStatus();
+    void verifyHead(const QString &name, std::function<void()> proceed);
     void loadBranches();
     void loadHistory();
     void setSearching(bool searching);
@@ -324,7 +338,9 @@ private:
 
     QString m_currentPath;
     QString m_repositoryPath;
-    QString m_branch, m_upstream, m_remote;
+    bool m_operationPending = false;
+    QStringList m_conflicts;
+    QString m_branch, m_upstream, m_remote, m_head, m_undoableCommit, m_gitDir;
     bool m_detached = false, m_unborn = false;
     int m_ahead = 0, m_behind = 0;
     qint64 m_lastFetched = 0;

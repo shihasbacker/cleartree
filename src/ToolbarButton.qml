@@ -35,11 +35,19 @@ Item {
         spacing: root.width < 180 ? 5 : root.width < 220 ? 8 : 12
         opacity: root.enabled ? 1.0 : 0.45
 
-        UiIcon {
-            name: root.iconName
-            size: 19
-            color: theme.accent
-            Layout.alignment: Qt.AlignVCenter
+        Rectangle {
+            readonly property color tone: root.iconName === "branch" ? theme.colors.magenta
+                                       : root.dropdown ? theme.accent : theme.colors.green
+            implicitWidth: root.width < 200 ? 20 : 34
+            implicitHeight: implicitWidth
+            radius: 10
+            color: width < 30 ? "transparent" : Format.tint(tone, 0.12)
+            UiIcon {
+                anchors.centerIn: parent
+                name: root.iconName
+                size: 19
+                color: parent.tone
+            }
         }
         ColumnLayout {
             Layout.fillWidth: true

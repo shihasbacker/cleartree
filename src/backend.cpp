@@ -38,6 +38,21 @@ constexpr int historyLength = 500;
 // archive; so that program never runs.
 const QStringList gitPrefix{"-c", "core.quotepath=false", "-c", "color.ui=never", "-c", "core.fsmonitor=false"};
 
+// Only a single-parent tip unreachable from every fetched remote branch can
+// be undone. Ignore replacement objects when deciding where to move the ref.
+const QStringList localTipArgs{"--no-replace-objects", "rev-list", "--max-count=1", "--parents",
+                               "HEAD", "--not", "--remotes", "--"};
+
+bool operationInProgress(const QString &dir) {
+    if (dir.isEmpty())
+        return true;
+    for (const auto *name : {"MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply",
+                             "sequencer", "BISECT_LOG"})
+        if (QFileInfo::exists(dir + "/" + name))
+            return true;
+    return false;
+}
+
 // Git must never stop to ask a question nobody can answer: there is no
 // terminal behind the window. A command that needs a password fails, and the
 // window says why, instead of hanging.
@@ -763,6 +778,11 @@ void Backend::openRepository(const QString &path) {
     m_currentPath = clean;
     ++m_statusGeneration;
     m_branch.clear();
+    m_head.clear();
+    m_conflicts.clear();
+    m_operationPending = false;
+    m_undoableCommit.clear();
+    m_gitDir.clear();
     m_upstream.clear();
     m_remote.clear();
     m_detached = m_unborn = false;
@@ -835,6 +855,8 @@ Backend::Status Backend::parseStatus(const QByteArray &porcelainV2) {
             continue;
         if (record.startsWith("# branch.oid ")) {
             status.unborn = record.endsWith("(initial)");
+            if (!status.unborn)
+                status.head = record.mid(13);
         } else if (record.startsWith("# branch.head ")) {
             const QString head = record.mid(14);
             status.detached = head == "(detached)";
@@ -847,6 +869,12 @@ Backend::Status Backend::parseStatus(const QByteArray &porcelainV2) {
                 status.ahead = ab[0].mid(1).toInt();
                 status.behind = ab[1].mid(1).toInt();
             }
+        } else if (record.startsWith("u ")) {
+            // Count unmerged paths even past the normal file list limit.
+            const QString path = record.section(' ', 10);
+            status.conflicts << path;
+            if (status.changes.size() < maxChanges)
+                status.changes << QVariantMap{{"path", path}, {"status", "U"}, {"oldPath", QString()}, {"untracked", false}};
         } else if (status.changes.size() < maxChanges) {
             QVariantMap change;
             const QChar kind = record[0];
@@ -856,8 +884,6 @@ Backend::Status Backend::parseStatus(const QByteArray &porcelainV2) {
                 change = {{"path", record.section(' ', 9)},
                           {"oldPath", i + 1 < records.size() ? QString::fromUtf8(records[++i]) : QString()},
                           {"status", "R"}};
-            } else if (kind == 'u') {
-                change = {{"path", record.section(' ', 10)}, {"status", "U"}};
             } else if (kind == '?') {
                 change = {{"path", record.mid(2)}, {"status", "A"}, {"untracked", true}};
             }
@@ -882,13 +908,14 @@ void Backend::refresh() {
 void Backend::loadStatus() {
     const int generation = ++m_statusGeneration;
     const QString repo = m_currentPath;
-    auto pending = std::make_shared<int>(3);
+    auto pending = std::make_shared<int>(4);
+    auto localTip = std::make_shared<QString>();
     auto status = std::make_shared<Status>();
     auto statusError = std::make_shared<QString>();
     auto remotes = std::make_shared<QStringList>();
     auto gitDirs = std::make_shared<QStringList>();
 
-    auto finish = [this, generation, repo, pending, status, statusError, remotes, gitDirs] {
+    auto finish = [this, generation, repo, pending, status, statusError, remotes, gitDirs, localTip] {
         if (--*pending > 0 || generation != m_statusGeneration || repo != m_currentPath)
             return;
         if (!statusError->isEmpty()) {
@@ -898,6 +925,12 @@ void Backend::loadStatus() {
         if (m_branch != status->branch)
             loadDraft(status->branch);
         m_branch = status->branch;
+        m_head = status->head;
+        m_conflicts = status->conflicts;
+        m_gitDir = gitDirs->value(0);
+        m_operationPending = operationInProgress(m_gitDir);
+        m_undoableCommit = m_conflicts.isEmpty() && !m_branch.isEmpty() && *localTip == m_head && !m_operationPending
+                            ? m_head : QString();
         m_upstream = status->upstream;
         m_detached = status->detached;
         m_unborn = status->unborn;
@@ -957,6 +990,12 @@ void Backend::loadStatus() {
         loadStashes();
     };
 
+    git(repo, localTipArgs, [localTip, finish](int code, const QByteArray &out, const QByteArray &) {
+        const auto parts = out.trimmed().split(' ');
+        if (code == 0 && parts.size() == 2)
+            *localTip = QString::fromLatin1(parts.first());
+        finish();
+    });
     git(repo, {"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"},
         [status, statusError, finish](int code, const QByteArray &out, const QByteArray &err) {
             if (code == 0)
@@ -1658,45 +1697,59 @@ void Backend::openInTerminal(const QString &path) {
     fail(tr("Could not open a terminal in this folder."));
 }
 
-void Backend::openInEditor(const QString &path) {
-    const QString dir = QFileInfo(path).absoluteFilePath();
-    if (!path.isEmpty() && QDir(dir).exists()) {
-        const QString launcher = QStandardPaths::findExecutable("omarchy-launch-editor");
-        if (!launcher.isEmpty() && QProcess::startDetached(launcher, {dir}))
-            return;
-        // Shells often export VISUAL="" while EDITOR holds the real choice.
-        QString editor = qEnvironmentVariable("VISUAL").trimmed();
-        if (editor.isEmpty())
-            editor = qEnvironmentVariable("EDITOR").trimmed();
-        QStringList command = QProcess::splitCommand(editor);
-        if (command.isEmpty()) {
-            for (const auto &name : {"code", "codium", "zed", "kate", "nvim", "vim"}) {
-                if (!QStandardPaths::findExecutable(name).isEmpty()) {
-                    command << name;
-                    break;
-                }
-            }
-        }
-        if (!command.isEmpty()) {
-            const QStringList tui{"vi", "vim", "nvim", "nano", "hx", "helix", "micro"};
-            // A terminal editor needs a terminal: the desktop's default one
-            // when xdg-terminal-exec is there, else $TERMINAL, as openInTerminal.
-            if (tui.contains(QFileInfo(command.first()).fileName())) {
-                if (const QString exec = QStandardPaths::findExecutable("xdg-terminal-exec"); !exec.isEmpty()) {
-                    command = QStringList{exec, "--dir=" + dir, "-e"} + command;
-                } else {
-                    QStringList terminal = QProcess::splitCommand(qEnvironmentVariable("TERMINAL"));
-                    if (terminal.isEmpty())
-                        terminal << "x-terminal-emulator";
-                    command = terminal + QStringList{"-e"} + command;
-                }
-            }
-            const QString program = command.takeFirst();
-            if (QProcess::startDetached(program, command << dir, dir))
-                return;
-        }
+void Backend::openChangedFile(const QString &path) {
+    const QFileInfo file(QDir(m_currentPath), path);
+    const QString root = QFileInfo(m_currentPath).canonicalFilePath();
+    if (root.isEmpty() || !file.isFile() || !file.canonicalFilePath().startsWith(root + '/')) {
+        fail(tr("This file is missing or outside the working tree."));
+        return;
     }
-    fail(tr("Could not open this folder in an editor."));
+    openInEditor(file.absoluteFilePath());
+}
+
+void Backend::openInEditor(const QString &path) {
+    const QFileInfo file(path);
+    if (path.isEmpty() || (!file.isDir() && !file.isFile())) {
+        fail(tr("Could not open this folder in an editor."));
+        return;
+    }
+    // Always pass an absolute path as one argument. A filename must never
+    // become an editor option or choose a program by its file association.
+    const QString target = file.absoluteFilePath();
+    const QString dir = file.isDir() ? target : file.absolutePath();
+    const QString launcher = QStandardPaths::findExecutable("omarchy-launch-editor");
+    if (!launcher.isEmpty() && QProcess::startDetached(launcher, {target}))
+        return;
+
+    const QStringList tui{"vi", "vim", "nvim", "nano", "hx", "helix", "micro", "fresh", "emacsclient-t"};
+    auto launch = [&](QStringList command) {
+        if (command.isEmpty())
+            return false;
+        if (tui.contains(QFileInfo(command.first()).fileName())) {
+            const QString exec = QStandardPaths::findExecutable("xdg-terminal-exec");
+            if (!exec.isEmpty()) {
+                command = QStringList{exec, "--dir=" + dir, "-e"} + command;
+            } else {
+                QStringList terminal = QProcess::splitCommand(qEnvironmentVariable("TERMINAL"));
+                if (terminal.isEmpty())
+                    terminal << "x-terminal-emulator";
+                command = terminal + QStringList{"-e"} + command;
+            }
+        }
+        const QString program = command.takeFirst();
+        return QProcess::startDetached(program, command << target, dir);
+    };
+    for (const auto *variable : {"VISUAL", "EDITOR"})
+        if (launch(QProcess::splitCommand(qEnvironmentVariable(variable).trimmed())))
+            return;
+    // Prefer native text editors before falling back to a terminal editor.
+    const QStringList editors = QStringList{"code", "codium", "zed", "kate", "gnome-text-editor",
+                                            "gedit", "mousepad", "xed", "pluma", "subl"}
+                                + QStringList{"nvim", "vim", "nano", "vi", "hx", "micro", "helix"};
+    for (const auto &editor : editors)
+        if (!QStandardPaths::findExecutable(editor).isEmpty() && launch({editor}))
+            return;
+    fail(file.isDir() ? tr("Could not open this folder in an editor.") : tr("Could not open this file in an editor."));
 }
 
 // Drafts live outside the repository. A branch name is data, never a path.
@@ -1743,7 +1796,7 @@ void Backend::saveDraft() {
 // Actions ----------------------------------------------------------------
 
 void Backend::commit(const QString &summary, const QString &description) {
-    if (summary.trimmed().isEmpty() || !m_busy.isEmpty())
+    if (summary.trimmed().isEmpty() || !m_busy.isEmpty() || !m_conflicts.isEmpty())
         return;
     QByteArray paths;
     int included = 0;
@@ -1803,6 +1856,109 @@ void Backend::commit(const QString &summary, const QString &description) {
         everything ? QByteArray() : paths);
 }
 
+// A confirmation can outlive a checkout in another window. Check the actual
+// branch and index again, even if Cleartree hasn't received a refresh yet.
+void Backend::verifyHead(const QString &name, std::function<void()> proceed) {
+    if (!m_busy.isEmpty() || m_branch.isEmpty() || m_head.isEmpty())
+        return;
+    setBusy(name);
+    git(m_currentPath, {"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no"},
+        [this, repo = m_currentPath, branch = m_branch, head = m_head, upstream = m_upstream, proceed]
+        (int code, const QByteArray &out, const QByteArray &) {
+            const auto status = parseStatus(out);
+            setBusy({});
+            if (code != 0 || repo != m_currentPath || status.branch != branch || branch != m_branch
+                || status.head != head || head != m_head || status.upstream != upstream || upstream != m_upstream) {
+                fail(tr("The branch changed. Review it and try again."));
+                refresh();
+                return;
+            }
+            if (!status.conflicts.isEmpty()) {
+                fail(tr("Resolve the file conflicts before continuing."));
+                refresh();
+                return;
+            }
+            if (operationInProgress(m_gitDir)) {
+                fail(tr("Finish the Git operation first"));
+                refresh();
+                return;
+            }
+            proceed();
+        });
+}
+
+void Backend::markResolved(const QString &path) {
+    if (!m_busy.isEmpty() || !m_conflicts.contains(path))
+        return;
+    const QString repo = m_currentPath;
+    clearError();
+    setBusy("resolve");
+    // A resolution is an explicit stage of just this unmerged path. Do not
+    // stage an ordinary edit if the user resolved it outside the app.
+    git(repo, {"ls-files", "--unmerged", "-z", "--", path},
+        [this, repo, path, head = m_head, branch = m_branch](int code, const QByteArray &out, const QByteArray &err) {
+            if (code || out.isEmpty() || repo != m_currentPath || branch != m_branch || head != m_head) {
+                setBusy({});
+                if (code)
+                    fail(QString::fromUtf8(err));
+                refresh();
+                return;
+            }
+            // Git understands the conflict marker size set in .gitattributes.
+            git(repo, {"-c", "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab",
+                       "diff", "--check", "--no-ext-diff", "--no-textconv", "--", path},
+                [this, repo, path, head, branch](int code, const QByteArray &out, const QByteArray &err) {
+                    setBusy({});
+                    if (code || repo != m_currentPath || branch != m_branch || head != m_head || !m_conflicts.contains(path)) {
+                        if (code)
+                            fail(tr("The resolution was not staged. Check the file and try again.") + "\n"
+                                 + QString::fromUtf8(err.trimmed().isEmpty() ? out : err));
+                        refresh();
+                        return;
+                    }
+                    action("resolve", {"add", "--", path});
+                });
+        });
+}
+
+void Backend::undoCommit(const QString &sha) {
+    if (!m_busy.isEmpty() || sha.isEmpty() || sha != m_undoableCommit || sha != m_selectedCommitSha
+        || sha != m_commitInfo.value("sha").toString())
+        return;
+
+    const QString repo = m_currentPath, branch = m_branch;
+    const auto info = m_commitInfo;
+    setBusy("undo");
+    git(repo, localTipArgs, [this, repo, branch, sha, info](int code, const QByteArray &out, const QByteArray &) {
+        const auto parts = out.trimmed().split(' ');
+        if (code != 0 || parts.size() != 2 || parts.first() != sha.toLatin1()
+            || repo != m_currentPath || branch != m_branch || sha != m_head) {
+            setBusy({});
+            fail(tr("The branch changed or the commit is no longer local. Nothing was undone."));
+            refresh();
+            return;
+        }
+        setBusy({});
+        verifyHead("undo", [this, repo, branch, sha, info, parent = QString::fromLatin1(parts.last())] {
+            // Compare and swap only the confirmed branch. Leave the index and
+            // working tree intact, including edits made after the commit.
+            action("undo", {"update-ref", "--no-deref", "-m", "Cleartree: undo local commit",
+                            "refs/heads/" + branch, parent, sha}, [this, repo, branch, info] {
+                if (repo != m_currentPath || branch != m_branch)
+                    return;
+                m_undoableCommit.clear();
+                emit statusChanged();
+                if (m_draft.value("summary").toString().isEmpty() && m_draft.value("description").toString().isEmpty()) {
+                    updateDraft(info.value("summary").toString(), info.value("body").toString());
+                    saveDraft();
+                    emit draftLoaded();
+                }
+                emit commitUndone();
+            });
+        });
+    });
+}
+
 void Backend::fetch() {
     QStringList args{"fetch", "--prune"};
     if (!m_remote.isEmpty())
@@ -1815,15 +1971,17 @@ void Backend::pull() {
 }
 
 void Backend::push() {
-    const bool publishing = m_upstream.isEmpty() && !m_remote.isEmpty();
-    QStringList args{"push"};
-    if (publishing)
-        args << "--set-upstream" << "--" << m_remote << "HEAD";
-    // The user can switch repositories while Git waits for a remote.
-    action("push", args, {}, {}, [this, publishing, branch = m_branch, remote = m_remote](QString details) {
-        static const QRegularExpression credentials(R"((https?://)[^/\s]+@)", QRegularExpression::CaseInsensitiveOption);
-        details.replace(credentials, "\\1");
-        emit pushFailed(publishing, branch, remote, details.trimmed());
+    verifyHead("push", [this] {
+        const bool publishing = m_upstream.isEmpty() && !m_remote.isEmpty();
+        QStringList args{"push"};
+        if (publishing)
+            args << "--set-upstream" << "--" << m_remote << "HEAD";
+        // The user can switch repositories while Git waits for a remote.
+        action("push", args, {}, {}, [this, repo = m_currentPath, publishing, branch = m_branch, remote = m_remote](QString details) {
+            static const QRegularExpression credentials(R"((https?://)[^/\s]+@)", QRegularExpression::CaseInsensitiveOption);
+            details.replace(credentials, "\\1");
+            emit pushFailed(repo, publishing, branch, remote, details.trimmed());
+        });
     });
 }
 

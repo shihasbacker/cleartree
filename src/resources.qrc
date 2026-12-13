@@ -9,7 +9,9 @@
         <file alias="StatusBadge.qml">StatusBadge.qml</file>
         <file alias="TickBox.qml">TickBox.qml</file>
         <file alias="DiffView.qml">DiffView.qml</file>
+        <file alias="DiffLine.qml">DiffLine.qml</file>
         <file alias="ChangesPane.qml">ChangesPane.qml</file>
+        <file alias="CommitRow.qml">CommitRow.qml</file>
         <file alias="HistoryList.qml">HistoryList.qml</file>
         <file alias="CommitPane.qml">CommitPane.qml</file>
         <file alias="RepositoryPopup.qml">RepositoryPopup.qml</file>
