@@ -73,6 +73,8 @@ class Backend : public QObject {
     Q_PROPERTY(QString historyQuery READ historyQuery WRITE setHistoryQuery NOTIFY historyQueryChanged)
     Q_PROPERTY(bool searching READ searching NOTIFY searchingChanged)
     Q_PROPERTY(QVariantList commits READ commits NOTIFY commitsChanged)
+    // Whether commits holds a search's matches rather than the branch's newest.
+    Q_PROPERTY(bool commitsFiltered READ commitsFiltered NOTIFY commitsChanged)
     Q_PROPERTY(int selectedCommit READ selectedCommit NOTIFY selectedCommitChanged)
     Q_PROPERTY(QVariantMap commitInfo READ commitInfo NOTIFY commitInfoChanged)
     Q_PROPERTY(QVariantList commitFiles READ commitFiles NOTIFY commitInfoChanged)
@@ -135,6 +137,7 @@ public:
     void setHistoryQuery(const QString &query);
     bool searching() const { return m_searching; }
     QVariantList commits() const { return m_commits; }
+    bool commitsFiltered() const { return m_commitsFiltered; }
     int selectedCommit() const { return m_selectedCommit; }
     QVariantMap commitInfo() const { return m_commitInfo; }
     QVariantList commitFiles() const { return m_commitFiles; }
@@ -358,6 +361,7 @@ private:
     QVariantMap m_draft;
     QTimer m_saveDraft;
     QVariantList m_commits;
+    bool m_commitsFiltered = false;
     int m_selectedCommit = -1;
     QString m_selectedCommitSha;
     QVariantMap m_commitInfo;

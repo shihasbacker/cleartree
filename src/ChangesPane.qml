@@ -127,12 +127,14 @@ Item {
                 tick: modelData.included ? 1 : 0
                 selected: index === backend.selectedChange
                 onClicked: backend.selectChange(index)
-                onDoubleClicked: backend.openChangedFile(modelData.path)
+                // A deleted file has no working copy to open.
+                onDoubleClicked: if (modelData.status !== "D") backend.openChangedFile(modelData.path)
                 onToggled: backend.setIncluded(index, !modelData.included)
                 onContextRequested: {
                     backend.selectChange(index)
                     fileMenu.index = index
                     fileMenu.path = modelData.path
+                    fileMenu.status = modelData.status
                     fileMenu.popup()
                 }
             }
@@ -153,7 +155,7 @@ Item {
         ColumnLayout {
             id: recent
             visible: backend.changes.length === 0 && backend.commits.length > 0
-                     && backend.historyQuery === "" && !backend.searching
+                     && backend.historyQuery === "" && !backend.commitsFiltered
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: 2
@@ -521,9 +523,11 @@ Item {
         objectName: "fileMenu"
         property int index: -1
         property string path
+        property string status
         Basic.Action {
             text: qsTr("Open in editor")
             icon.name: "editor"
+            enabled: fileMenu.status !== "D"
             onTriggered: backend.openChangedFile(fileMenu.path)
         }
         Basic.Action {
