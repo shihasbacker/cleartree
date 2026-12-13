@@ -1,11 +1,9 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import Cleartree 1.0
 import "Format.js" as Format
 
-// A unified diff, as git printed it: old and new line numbers, added lines
-// on green, removed lines on red, and each hunk's header between them.
+// Keep the two versions in one scrolling list, even in side-by-side mode.
 Item {
     id: root
     // Code reads left to right in every language, so the diff never mirrors.
@@ -18,6 +16,28 @@ Item {
     property string path
     property string oldPath
     property string status
+    property bool workingTree: false
+    signal resolveRequested(string path)
+    signal conflictRequested(string path)
+    property bool preferSplit: false
+    readonly property bool canSplit: width >= 620 && lines.length > 0
+    readonly property bool split: preferSplit && canSplit
+    signal modePicked(bool sideBySide)
+
+    // Switching layouts changes row indexes. Keep the same line in view.
+    function pickMode(sideBySide) {
+        if (sideBySide === split)
+            return
+        const row = list.itemAt(1, list.contentY + 1)?.modelData
+        const line = row?.left || row?.right || row
+        modePicked(sideBySide)
+        if (!line || (!line.o && !line.n))
+            return
+        const index = list.model.findIndex(entry => line.o
+            ? (entry.left || entry).o === line.o : (entry.right || entry).n === line.n)
+        if (index >= 0)
+            list.positionViewAtIndex(index, ListView.Beginning)
+    }
 
     readonly property int added: lines.reduce((count, line) => count + (line.k === "+" ? 1 : 0), 0)
     readonly property int removed: lines.reduce((count, line) => count + (line.k === "-" ? 1 : 0), 0)
@@ -34,12 +54,10 @@ Item {
 
     // Keep the number columns aligned even when a hunk crosses a power of ten.
     readonly property int digits: String(lines.reduce((n, row) => Math.max(n, row.o, row.n), 0)).length
-    readonly property int gutterWidth: 2 * Math.max(width < 500 ? 33 : 40, digits * 8 + 10)
+    readonly property int numberWidth: Math.max(width < 500 || split ? 33 : 40, digits * 8 + 10)
     readonly property color addedColor: theme.colors.green || "#9ece6a"
     readonly property color removedColor: theme.colors.red || "#f7768e"
-    readonly property color hunkColor: theme.colors.blue || theme.accent
     readonly property color muted: Format.muted(theme)
-    readonly property color subtle: Format.subtle(theme)
     readonly property color line: Format.border(theme)
 
     PathMenu {
@@ -53,7 +71,7 @@ Item {
         // The file's name, how it changed, and how many lines came and went.
         Rectangle {
             Layout.fillWidth: true
-            Layout.preferredHeight: 46
+            Layout.preferredHeight: 56
             visible: root.path !== ""
             color: Format.panel(theme)
 
@@ -132,12 +150,134 @@ Item {
                         }
                     }
                 }
+                Rectangle {
+                    visible: root.canSplit
+                    Layout.leftMargin: 6
+                    implicitWidth: modes.implicitWidth + 6
+                    implicitHeight: 34
+                    radius: 8
+                    color: Format.inputBg(theme)
+                    border.color: Format.border(theme)
+                    Row {
+                        id: modes
+                        anchors.centerIn: parent
+                        spacing: 2
+                        component ModeButton: IconButton {
+                            id: mode
+                            required property bool sideBySide
+                            implicitWidth: root.width >= 800 ? modeIcon.width + caption.implicitWidth + 26 : 31
+                            checked: root.split === sideBySide
+                            iconName: sideBySide ? "split" : "unified"
+                            text: sideBySide ? qsTr("Side by side") : qsTr("Unified diff")
+                            ToolTip.text: text + "  ·  Ctrl+Shift+D"
+                            onClicked: root.pickMode(sideBySide)
+                            contentItem: Item {
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 6
+                                    UiIcon {
+                                        id: modeIcon
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        name: mode.iconName
+                                        size: 16
+                                        color: mode.checked ? theme.accent : root.muted
+                                    }
+                                    Label {
+                                        id: caption
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        visible: root.width >= 800
+                                        textFormat: Text.PlainText
+                                        text: mode.text
+                                        font.pixelSize: 12
+                                        font.weight: Font.DemiBold
+                                        color: mode.checked ? Format.fg(theme) : root.muted
+                                    }
+                                }
+                            }
+                            background: Rectangle {
+                                radius: 6
+                                color: parent.checked ? Format.selected(theme)
+                                     : parent.hovered || parent.visualFocus ? Format.hover(theme) : "transparent"
+                            }
+                        }
+                        ModeButton { objectName: "unifiedMode"; sideBySide: false }
+                        ModeButton { objectName: "splitMode"; sideBySide: true }
+                    }
+                }
             }
             Rectangle {
                 anchors.bottom: parent.bottom
                 width: parent.width
                 height: 1
                 color: root.line
+            }
+        }
+
+        Rectangle {
+            id: conflictBar
+            objectName: "conflictBar"
+            Layout.fillWidth: true
+            Layout.preferredHeight: conflictTools.implicitHeight + 20
+            visible: root.workingTree && root.status === "U" && backend.conflicts.includes(root.path)
+            readonly property int index: backend.conflicts.indexOf(root.path)
+            readonly property color tone: theme.colors.yellow
+            color: Format.tint(tone, 0.09)
+
+            GridLayout {
+                id: conflictTools
+                anchors.fill: parent
+                anchors.margins: 10
+                anchors.leftMargin: 14
+                columns: root.width < 680 ? 1 : 2
+                columnSpacing: 10
+                rowSpacing: 8
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 8
+                    UiIcon { name: "warning"; color: conflictBar.tone }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 2
+                        Label {
+                            textFormat: Text.PlainText
+                            text: qsTr("Conflict %1 of %2").arg(conflictBar.index + 1).arg(backend.conflicts.length)
+                            color: Format.fg(theme)
+                            font.weight: Font.DemiBold
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            textFormat: Text.PlainText
+                            text: qsTr("Save your edits, then mark the file resolved.")
+                            wrapMode: Text.Wrap
+                            font.pixelSize: 12
+                            color: root.muted
+                        }
+                    }
+                    IconButton {
+                        visible: backend.conflicts.length > 1
+                        iconName: "down"
+                        text: qsTr("Next conflict")
+                        onClicked: root.conflictRequested(backend.conflicts[(conflictBar.index + 1) % backend.conflicts.length])
+                    }
+                }
+                RowLayout {
+                    spacing: 8
+                    ActionButton {
+                        iconName: "editor"
+                        cornerRadius: 8
+                        text: qsTr("Open in editor")
+                        onClicked: backend.openChangedFile(root.path)
+                    }
+                    ActionButton {
+                        objectName: "markResolved"
+                        iconName: "check"
+                        primary: true
+                        cornerRadius: 8
+                        text: qsTr("Mark resolved")
+                        enabled: backend.busy === ""
+                        onClicked: root.resolveRequested(root.path)
+                    }
+                }
             }
         }
 
@@ -172,139 +312,45 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
-            model: root.lines
+            model: root.split ? Format.splitDiff(root.lines) : root.lines
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
             reuseItems: true
 
-            delegate: Rectangle {
+            delegate: Item {
                 id: diffRow
                 required property var modelData
-                required property int index
-                readonly property string kind: modelData.k || ""
-                readonly property bool isAdd: kind === "+"
-                readonly property bool isDel: kind === "-"
-                readonly property bool isHunk: kind === "h"
+                readonly property bool paired: modelData.k === undefined
                 width: ListView.view.width
-                height: isHunk ? Math.max(32, content.implicitHeight + 12)
-                               : Math.max(26, content.implicitHeight + 6)
-                color: isAdd ? Format.tint(root.addedColor, theme.light ? 0.095 : 0.075)
-                     : isDel ? Format.tint(root.removedColor, theme.light ? 0.095 : 0.075)
-                     : isHunk ? Format.tint(root.hunkColor, 0.085)
-                     : "transparent"
+                height: Math.max(first.implicitHeight, second.item ? second.item.implicitHeight : 0)
 
-                // Subtle top/bottom hairline framing each hunk strip.
-                Rectangle {
-                    visible: diffRow.isHunk && diffRow.index > 0
-                    anchors.top: parent.top
-                    width: parent.width
-                    height: 1
-                    color: Format.tint(root.hunkColor, 0.22)
-                }
-                Rectangle {
-                    visible: diffRow.isHunk
-                    anchors.bottom: parent.bottom
-                    width: parent.width
-                    height: 1
-                    color: Format.tint(root.hunkColor, 0.18)
-                }
-
-                // Dual-tone line-number gutter, slightly richer on +/- and hunk rows.
-                Rectangle {
-                    id: gutter
-                    width: root.gutterWidth
+                DiffLine {
+                    id: first
+                    width: diffRow.paired ? Math.floor(parent.width / 2) : parent.width
                     height: parent.height
-                    color: diffRow.isAdd ? Format.tint(root.addedColor, 0.10)
-                         : diffRow.isDel ? Format.tint(root.removedColor, 0.10)
-                         : diffRow.isHunk ? Format.tint(root.hunkColor, 0.09)
-                         : Format.tint(theme.foreground, theme.light ? 0.025 : 0.02)
-
-                    // Hunk marker in the gutter instead of empty numbers.
-                    Label {
-                        textFormat: Text.PlainText
-                        visible: diffRow.isHunk
-                        anchors.centerIn: parent
-                        text: "⋯"
-                        color: root.hunkColor
-                        font.pixelSize: 13
-                        font.bold: true
-                    }
-                    Row {
-                        visible: !diffRow.isHunk
-                        height: parent.height
-                        Label {
-                            textFormat: Text.PlainText
-                            width: gutter.width / 2
-                            rightPadding: 8
-                            topPadding: 5
-                            horizontalAlignment: Text.AlignRight
-                            text: diffRow.modelData.o > 0 ? diffRow.modelData.o : ""
-                            color: diffRow.isDel ? root.removedColor : root.subtle
-                            font.family: "monospace"
-                            font.pixelSize: 12
-                        }
-                        Label {
-                            textFormat: Text.PlainText
-                            width: gutter.width / 2
-                            rightPadding: 8
-                            topPadding: 5
-                            horizontalAlignment: Text.AlignRight
-                            text: diffRow.modelData.n > 0 ? diffRow.modelData.n : ""
-                            color: diffRow.isAdd ? root.addedColor : root.subtle
-                            font.family: "monospace"
-                            font.pixelSize: 12
-                        }
-                    }
-                    // Vertical hairline separating line numbers from code.
-                    Rectangle {
-                        anchors.right: parent.right
-                        width: 1
-                        height: parent.height
-                        color: diffRow.isAdd ? Format.tint(root.addedColor, 0.25)
-                             : diffRow.isDel ? Format.tint(root.removedColor, 0.25)
-                             : diffRow.isHunk ? Format.tint(root.hunkColor, 0.25)
-                             : Format.borderSubtle(theme)
-                    }
+                    line: diffRow.paired ? diffRow.modelData.left : diffRow.modelData
+                    numberWidth: root.numberWidth
+                    split: root.split
                 }
-
-                Label {
-                    id: sign
-                    textFormat: Text.PlainText
-                    anchors.left: gutter.right
-                    width: 24
-                    anchors.baseline: content.baseline
-                    horizontalAlignment: Text.AlignHCenter
-                    text: diffRow.isDel ? "−" : diffRow.isAdd ? "+" : ""
-                    color: diffRow.isAdd ? root.addedColor : diffRow.isDel ? root.removedColor : root.subtle
-                    font.family: "monospace"
-                    font.pixelSize: Format.monoSize
-                    font.bold: diffRow.isAdd || diffRow.isDel
-                }
-                TextEdit {
-                    id: content
-                    readOnly: true
-                    activeFocusOnPress: false
-                    selectByMouse: false
-                    activeFocusOnTab: false
-                    anchors.left: sign.right
+                Loader {
+                    id: second
+                    active: diffRow.paired
+                    anchors.left: first.right
                     anchors.right: parent.right
-                    anchors.rightMargin: 14
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: diffRow.modelData.t
-                    textFormat: TextEdit.PlainText
-                    wrapMode: TextEdit.Wrap
-                    color: diffRow.isHunk ? Format.mix(root.hunkColor, theme.foreground, 0.45)
-                         : diffRow.kind === "\\" ? root.muted
-                         : Format.fg(theme)
-                    font.family: "monospace"
-                    font.pixelSize: Format.monoSize
-
-                    DiffHighlighter {
-                        target: diffRow.modelData.spans ? content.textDocument : null
-                        spans: diffRow.modelData.spans || []
-                        tint: Format.tint(diffRow.isAdd ? root.addedColor : root.removedColor,
-                                          theme.light ? 0.23 : 0.22)
+                    height: parent.height
+                    sourceComponent: DiffLine {
+                        line: diffRow.modelData.right
+                        numberWidth: root.numberWidth
+                        split: true
+                        rightSide: true
                     }
+                }
+                Rectangle {
+                    visible: diffRow.paired
+                    x: first.width
+                    width: 1
+                    height: parent.height
+                    color: Format.inputBorder(theme)
                 }
             }
         }

@@ -6,6 +6,7 @@ import "Format.js" as Format
 Basic.ToolButton {
     id: control
     required property string iconName
+    property int iconSize: 16
     implicitWidth: 28
     implicitHeight: 28
     hoverEnabled: true
@@ -23,7 +24,7 @@ Basic.ToolButton {
         UiIcon {
             anchors.centerIn: parent
             name: control.iconName
-            size: 16
+            size: control.iconSize
             color: control.checked || control.hovered || control.visualFocus ? theme.accent : Format.muted(theme)
         }
     }

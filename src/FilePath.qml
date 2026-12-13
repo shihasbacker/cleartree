@@ -10,6 +10,7 @@ Item {
     property bool emphasized: false
     property bool monospace: false
     readonly property int slash: path.lastIndexOf("/")
+    readonly property bool truncated: name.truncated || folder.truncated || (slash >= 0 && !folder.visible)
     implicitHeight: name.implicitHeight
     LayoutMirroring.enabled: false
     LayoutMirroring.childrenInherit: true

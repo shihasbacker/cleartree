@@ -12,6 +12,7 @@ Item {
     property alias list: files
     property alias summaryField: summary
     property double now: Date.now()
+    signal historyRequested(int index)
     // Discarding asks first, in the window.
     signal discardRequested(int index)
     signal discardAllRequested()
@@ -20,7 +21,7 @@ Item {
     readonly property color muted: Format.muted(theme)
     readonly property color line: Format.border(theme)
     readonly property bool canCommit: summary.text.trim() !== "" && backend.includedCount > 0
-                                      && backend.busy === "" && !backend.detached
+                                      && backend.busy === "" && !backend.detached && backend.conflicts.length === 0
 
     function commit() {
         if (canCommit)
@@ -83,16 +84,11 @@ Item {
                     text: qsTr("%L1 ticked").arg(backend.includedCount)
                     tone: root.muted
                 }
-                ToolButton {
+                IconButton {
                     objectName: "changesMenuButton"
-                    implicitWidth: 28
-                    implicitHeight: 28
-                    focusPolicy: Qt.NoFocus
-                    text: "⋯"
-                    font.pixelSize: 15
+                    iconName: "more"
+                    text: qsTr("Stash or discard every change")
                     onClicked: allMenu.popup(this, 0, height)
-                    ToolTip.visible: hovered
-                    ToolTip.text: qsTr("Stash or discard every change")
                 }
             }
             MouseArea {
@@ -116,6 +112,7 @@ Item {
             Layout.fillWidth: true
             Layout.fillHeight: true
             clip: true
+            visible: !recent.visible
             model: backend.changes
             currentIndex: backend.selectedChange
             boundsBehavior: Flickable.StopAtBounds
@@ -130,6 +127,7 @@ Item {
                 tick: modelData.included ? 1 : 0
                 selected: index === backend.selectedChange
                 onClicked: backend.selectChange(index)
+                onDoubleClicked: backend.openChangedFile(modelData.path)
                 onToggled: backend.setIncluded(index, !modelData.included)
                 onContextRequested: {
                     backend.selectChange(index)
@@ -148,6 +146,39 @@ Item {
                 visible: files.count === 0
                 text: qsTr("No local changes")
                 color: root.muted
+            }
+        }
+
+        // Reuse the loaded history only when it represents the whole branch.
+        ColumnLayout {
+            id: recent
+            visible: backend.changes.length === 0 && backend.commits.length > 0
+                     && backend.historyQuery === "" && !backend.searching
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 2
+            Label {
+                textFormat: Text.PlainText
+                Layout.leftMargin: 16
+                Layout.topMargin: 14
+                Layout.bottomMargin: 4
+                text: qsTr("Recent commits")
+                color: root.muted
+                font.pixelSize: 13
+                font.weight: Font.DemiBold
+            }
+            ListView {
+                objectName: "recentCommits"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+                model: recent.visible ? backend.commits.slice(0, 3) : []
+                delegate: CommitRow {
+                    now: root.now
+                    onClicked: root.historyRequested(index)
+                }
             }
         }
 
@@ -354,9 +385,9 @@ Item {
                         Keys.onDownPressed: description.forceActiveFocus()
                     }
                     Pill {
-                        visible: !message.focused && summary.length < 50 && (summary.length > 0 || description.length > 0)
+                        visible: !message.focused && !message.compact && summary.length < 50 && (summary.length > 0 || description.length > 0)
                         text: qsTr("Draft")
-                        tone: root.muted
+                        tone: theme.accent
                     }
                     // Git's habit: a summary reads best within 72 characters.
                     Label {
@@ -370,11 +401,17 @@ Item {
                         color: summary.length > 72 ? (theme.colors.red || "#f7768e") : Format.subtle(theme)
                     }
                 }
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.bottomMargin: 8
+                    implicitHeight: 1
+                    color: Format.borderSubtle(theme)
+                }
                 // Grows with what is written, then scrolls.
                 ScrollView {
                     id: descriptionScroll
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(160, Math.max(48, description.implicitHeight))
+                    Layout.preferredHeight: Math.min(160, root.height * 0.26, Math.max(48, description.implicitHeight))
                     ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
                     Basic.TextArea {
                         id: description
@@ -411,9 +448,10 @@ Item {
                     enabled: root.canCommit
                     focusPolicy: Qt.NoFocus
                     hoverEnabled: true
-                    implicitHeight: 34
+                    implicitHeight: 38
                     horizontalPadding: message.compact ? 9 : 13
                     text: backend.busy === "commit" ? qsTr("Committing…")
+                        : backend.conflicts.length ? qsTr("Resolve conflicts to commit")
                         : backend.detached ? qsTr("Switch to a branch to commit")
                         : backend.branch ? qsTr("Commit to %1").arg(backend.branch) : qsTr("Commit")
                     Accessible.name: partial && enabled
@@ -483,6 +521,11 @@ Item {
         objectName: "fileMenu"
         property int index: -1
         property string path
+        Basic.Action {
+            text: qsTr("Open in editor")
+            icon.name: "editor"
+            onTriggered: backend.openChangedFile(fileMenu.path)
+        }
         Basic.Action {
             text: qsTr("Discard changes…")
             icon.name: "trash"

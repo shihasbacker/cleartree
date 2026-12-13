@@ -10,9 +10,11 @@ Item {
     readonly property int preferredDiffWidth: 360
     readonly property int preferredMinimumWidth: fileList.SplitView.minimumWidth + 1 + preferredDiffWidth
     property alias files: fileList
+    property alias diffView: diff
     property alias split: fileSplit
     property double now: Date.now()
     property bool stash: false
+    signal undoRequested(string sha)
     signal restoreRequested()
     signal dropRequested()
     readonly property color muted: Format.muted(theme)
@@ -35,6 +37,7 @@ Item {
 
         // Commit or stash header card.
         Rectangle {
+            objectName: root.stash ? "stashHeaderCard" : "commitHeader"
             Layout.fillWidth: true
             Layout.preferredHeight: headerContent.implicitHeight + 28
             color: Format.panel(theme)
@@ -48,17 +51,30 @@ Item {
                 anchors.bottomMargin: 14
                 spacing: 8
 
-                Label {
-                    textFormat: Text.PlainText
-                    objectName: root.stash ? "stashSummary" : "commitSummary"
+                RowLayout {
                     Layout.fillWidth: true
-                    text: root.stash ? (root.info.message || qsTr("Stashed changes")) : (root.info.summary || "")
-                    font.pixelSize: 17
-                    font.weight: Font.DemiBold
-                    color: Format.fg(theme)
-                    wrapMode: Text.Wrap
-                    maximumLineCount: 2
-                    elide: Text.ElideRight
+                    spacing: 14
+                    Label {
+                        textFormat: Text.PlainText
+                        objectName: root.stash ? "stashSummary" : "commitSummary"
+                        Layout.fillWidth: true
+                        text: root.stash ? (root.info.message || qsTr("Stashed changes")) : (root.info.summary || "")
+                        font.pixelSize: 17
+                        font.weight: Font.DemiBold
+                        color: Format.fg(theme)
+                        wrapMode: Text.Wrap
+                        maximumLineCount: 2
+                        elide: Text.ElideRight
+                    }
+                    ActionButton {
+                        objectName: "undoCommit"
+                        visible: !root.stash && backend.undoableCommit !== "" && root.info.sha === backend.undoableCommit
+                        enabled: backend.busy === ""
+                        iconName: "restore"
+                        text: qsTr("Undo commit")
+                        cornerRadius: 8
+                        onClicked: root.undoRequested(root.info.sha)
+                    }
                 }
                 Label {
                     textFormat: Text.PlainText
@@ -118,8 +134,8 @@ Item {
                         id: shaBadge
                         visible: !root.stash
                         implicitWidth: shaRow.implicitWidth + 14
-                        implicitHeight: 22
-                        radius: Math.min(5, theme.radius)
+                        implicitHeight: 26
+                        radius: 6
                         color: shaArea.containsMouse ? Format.hover(theme) : Format.inputBg(theme)
                         border.width: 1
                         border.color: shaArea.containsMouse ? Format.muted(theme) : Format.inputBorder(theme)
@@ -136,13 +152,11 @@ Item {
                                 font.pixelSize: 11
                                 color: shaArea.containsMouse ? Format.fg(theme) : root.muted
                             }
-                            Label {
-                                textFormat: Text.PlainText
+                            UiIcon {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: "\uf0c5"
-                                font.family: "JetBrainsMono Nerd Font"
-                                font.pixelSize: 10
-                                color: shaArea.containsMouse ? theme.accent : Format.subtle(theme)
+                                name: "copy"
+                                size: 13
+                                color: shaArea.containsMouse ? theme.accent : Format.muted(theme)
                             }
                         }
                         MouseArea {

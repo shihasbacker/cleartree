@@ -35,9 +35,25 @@ desktop's look, and stays out of the way.
   Discarded files go to the Trash first, so they can be brought back.
   Cleartree remembers unfinished messages locally for each branch and
   worktree, even after you quit. A successful commit clears its draft.
+  Double-click a changed file to open the working copy in your editor.
+  Terminal editors open in a terminal.
+- **Conflicts** — Pick a file in the push or publish dialog, edit and save
+  it, then choose Mark resolved. Confirm to stage just that file. Git checks
+  for leftover conflict markers. Finish the merge or other operation before
+  pushing.
+- **Diff layout** — Use the buttons above the diff or Ctrl+Shift+D to compare
+  old and new lines side by side. Narrow panes switch back to unified view
+  until there is room for both columns.
 - **History:** pick a commit to see its message, files and diffs. Press
   Ctrl+F to search the branch by message, author or commit ID. Cleartree
-  shows the newest 500 matches. Escape clears the search.
+  shows the newest 500 matches. Escape clears the search. With a clean
+  working tree and no search active, the Changes tab links to the last
+  three commits.
+- **Undo commit** — In History, select the latest unpushed commit and choose
+  Undo commit. The branch moves back one commit. Files and staging stay
+  intact, and the message becomes your draft if you have none. This is
+  available for single-parent commits outside ongoing Git operations.
+  Cleartree checks locally known remote branches. Fetch first to update them.
 - **Stashes:** listed above the commit box; pick one to see its files and
   diffs, then restore it or delete it.
 - **Branches:** switch, create, or check out a remote branch. A branch already
@@ -46,7 +62,9 @@ desktop's look, and stays out of the way.
   toolbar names the worktree you're in.
 - **Remote:** one button that fetches, pulls, pushes or publishes the branch,
   whichever comes next, and says when the repository last fetched.
-  Publishing and pushing ask for confirmation. Escape cancels either action.
+  Publishing and pushing ask for confirmation. Review opens the latest
+  commit in History. Escape cancels. If the remote has moved on, fetch to
+  see whether a pull is enough or the branches have diverged.
 - **Repositories:** Cleartree finds the repositories in the folders you
   choose, groups the ones on GitHub by owner, and marks the ones with
   uncommitted changes (●), commits to push (↑) or commits to pull (↓).
@@ -140,6 +158,7 @@ repositories, in Settings (the gear in the top right, or Ctrl+,).
 | Ctrl+E | Choose a worktree |
 | Ctrl+1 / Ctrl+2 | Changes / History |
 | Ctrl+F | Search commit history |
+| Ctrl+Shift+D | Switch between unified and side-by-side diffs |
 | ↑ ↓ | Move through files or commits |
 | Space | Tick or untick the file for the commit |
 | Ctrl+Enter | Commit |
