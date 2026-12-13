@@ -244,6 +244,9 @@ public:
     // The GitHub owner of a repository's remote, preferring origin, from
     // `git config --get-regexp remote` output; empty when none is on GitHub.
     static QString githubOwner(const QByteArray &remoteConfig);
+    // Git's words without the password or token a URL in them can carry:
+    // https://user:token@host is shown as https://host.
+    static QString withoutCredentials(QString text);
     // `git diff --name-status -z` output as path, oldPath and status maps.
     static QVariantList parseNameStatus(const QByteArray &output);
     // `git stash list --format=%gd%x1f%H%x1f%gs%x1f%ct` output.
@@ -287,7 +290,13 @@ signals:
 
 private:
     using Done = std::function<void(int exitCode, const QByteArray &out, const QByteArray &err)>;
-    void git(const QString &repo, const QStringList &args, Done done, const QByteArray &input = {});
+    // Runs git in a repository. A status or diff first asks which filter
+    // drivers the repository defines, to switch them off. Past maxOutput
+    // bytes, git is stopped and what it wrote so far is the answer.
+    void git(const QString &repo, const QStringList &args, Done done, const QByteArray &input = {},
+             qsizetype maxOutput = 0);
+    void runGit(const QString &repo, const QStringList &args, const QStringList &config, Done done,
+                const QByteArray &input = {}, qsizetype maxOutput = 0);
     // Runs a command that changes the repository, one at a time, reports its
     // failure in the window, and refreshes everything afterwards.
     void action(const QString &name, const QStringList &args, std::function<void()> after = {},
@@ -295,6 +304,7 @@ private:
     void fail(const QString &message);
     void setBusy(const QString &busy);
     void loadStatus();
+    void forgetStatus();
     void verifyHead(const QString &name, std::function<void()> proceed);
     void loadBranches();
     void loadHistory();
@@ -342,6 +352,9 @@ private:
     QString m_currentPath;
     QString m_repositoryPath;
     bool m_operationPending = false;
+    // The open repository's files are in its own folder: false until its
+    // first status says so, and then actions may change them.
+    bool m_workTreeChecked = false;
     QStringList m_conflicts;
     QString m_branch, m_upstream, m_remote, m_head, m_undoableCommit, m_gitDir;
     bool m_detached = false, m_unborn = false;

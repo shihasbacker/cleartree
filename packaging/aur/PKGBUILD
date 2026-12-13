@@ -7,7 +7,7 @@ pkgdesc="A clean, minimal git client: changes, diffs, history, branches and work
 arch=('x86_64' 'aarch64')
 url="https://github.com/shihasbacker/cleartree"
 license=('MIT')
-depends=('git' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'hicolor-icon-theme')
+depends=('git>=2.44' 'qt6-base' 'qt6-declarative' 'qt6-svg' 'hicolor-icon-theme')
 makedepends=('cmake')
 checkdepends=('dbus')
 provides=('cleartree')

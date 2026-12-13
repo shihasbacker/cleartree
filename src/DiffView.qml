@@ -293,7 +293,7 @@ Item {
                 anchors.leftMargin: 14
                 anchors.rightMargin: 14
                 verticalAlignment: Text.AlignVCenter
-                text: qsTr("This diff is long, so only its first %L1 lines are shown.").arg(4000)
+                text: qsTr("This diff is long, so only its beginning is shown.")
                 color: root.muted
                 font.pixelSize: 13
                 wrapMode: Text.Wrap

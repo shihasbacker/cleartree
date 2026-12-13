@@ -279,6 +279,9 @@ ApplicationWindow {
         anchors.fill: parent
         LayoutMirroring.enabled: win.rightToLeft
         LayoutMirroring.childrenInherit: true
+        // Every ToolTip.text shares one tip, and some name branches and
+        // folders: it shows them as written, never as HTML.
+        Component.onCompleted: ToolTip.toolTip.contentItem.textFormat = Text.PlainText
 
         ColumnLayout {
             anchors.fill: parent
@@ -1001,6 +1004,17 @@ ApplicationWindow {
         flat: true
         Material.foreground: outlined ? theme.accent : (theme.colors.red || theme.accent)
         Material.roundedScale: outlined ? 8 : theme.radius
+        // A Material button reads its text as HTML when it looks like some,
+        // and these name remotes. The style's own label, as plain text.
+        contentItem: Label {
+            textFormat: Text.PlainText
+            text: button.text
+            font: button.font
+            color: button.enabled ? button.Material.foreground : button.Material.hintTextColor
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
         Rectangle {
             visible: button.outlined
             anchors.centerIn: parent

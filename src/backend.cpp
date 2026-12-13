@@ -19,6 +19,7 @@
 #include <QtConcurrent>
 #include <algorithm>
 #include <memory>
+#include <optional>
 
 namespace {
 
@@ -26,17 +27,85 @@ namespace {
 // and nobody reviews a hundred thousand lines in a GUI.
 constexpr int maxDiffLines = 4000;
 constexpr int maxLineLength = 1000;
+// Reading stops here, so one enormous file can't fill the memory first.
+constexpr qsizetype maxDiffBytes = 8 << 20;
 // A repository with more changes than this (an unignored build folder, say)
 // lists the first ones; git itself still sees them all.
 constexpr int maxChanges = 5000;
 constexpr int historyLength = 500;
 
 // Every command gets these first, so paths come back as they are rather
-// than quoted and escaped, and nothing is colored. A repository's own config
-// can name a program for git to run as its file-system monitor, and every
-// repository found is asked for its status, even one just unpacked from an
-// archive; so that program never runs.
-const QStringList gitPrefix{"-c", "core.quotepath=false", "-c", "color.ui=never", "-c", "core.fsmonitor=false"};
+// than quoted and escaped, and nothing is colored. The rest keep a
+// repository's own config from running a program while Cleartree only looks
+// at it, and every repository found is asked for its status, even one just
+// unpacked from an archive. Its config could name a file-system monitor, a
+// program to check commit signatures in the log, or one to show a
+// submodule's changes.
+const QStringList gitPrefix{"-c", "core.quotepath=false", "-c", "color.ui=never", "-c", "core.fsmonitor=false",
+                            "-c", "log.showSignature=false", "-c", "diff.submodule=short"};
+
+// The git command in a list of arguments: the first word that is neither an
+// option nor the value of a -c before it.
+QString commandOf(const QStringList &args) {
+    for (qsizetype i = 0; i < args.size(); ++i) {
+        if (args[i] == "-c")
+            ++i;
+        else if (!args[i].startsWith('-'))
+            return args[i];
+    }
+    return {};
+}
+
+// What the user asks for may fetch an object a partial clone left on its
+// remote, as it would in a terminal. Everything else only looks, and there a
+// missing object is an error rather than a fetch: a repository's config can
+// make fetching run a program (remote.<name>.uploadpack, say).
+QStringList gitArguments(const QStringList &args) {
+    static const QStringList acting{"clone", "fetch", "pull", "push", "switch", "restore", "stash"};
+    const QString command = commandOf(args);
+    const bool looking = !acting.contains(command)
+                         || (command == "stash" && args.value(args.indexOf(command) + 1) == "list");
+    return gitPrefix + (looking ? QStringList{"--no-lazy-fetch"} : QStringList{}) + args;
+}
+
+// A repository's config can name a program to pass files through
+// (filter.<driver>.clean, smudge or process) and its .gitattributes can ask
+// for it on every file, so status and diff would run it. This lists every
+// key, so filtersOff() can find the drivers a repository defines itself; the
+// user's own, such as Git LFS's in ~/.gitconfig, stay on. It matches the keys
+// itself, since git's --get-regexp skips a name that isn't valid UTF-8.
+const QStringList filterQuery{"config", "--show-scope", "-z", "--name-only", "--list"};
+
+bool readsFiles(const QStringList &args) {
+    const QString command = commandOf(args);
+    return command == "status" || command == "diff";
+}
+
+// Key and value pairs that switch those drivers off. They go to git through
+// the environment, since a driver's name can hold an "=", which -c would
+// split at. A name that isn't valid UTF-8 can't be passed that way, so then
+// there is no answer, and the files aren't read at all.
+std::optional<QStringList> filtersOff(const QByteArray &config) {
+    QSet<QString> drivers;
+    const QList<QByteArray> fields = config.split('\0');
+    for (qsizetype i = 0; i + 1 < fields.size(); i += 2) {
+        const QByteArray &key = fields[i + 1];
+        if (fields[i] == "system" || fields[i] == "global" || !key.startsWith("filter."))
+            continue;
+        const qsizetype dot = key.lastIndexOf('.');
+        if (dot <= 6 || !QList<QByteArray>{"clean", "smudge", "process", "required"}.contains(key.mid(dot + 1)))
+            continue;
+        const QString name = QString::fromUtf8(key.mid(7, dot - 7));
+        if (name.toUtf8() != key.mid(7, dot - 7))
+            return std::nullopt;
+        drivers.insert(name);
+    }
+    QStringList off;
+    for (const QString &driver : std::as_const(drivers))
+        off << "filter." + driver + ".clean" << QString() << "filter." + driver + ".smudge" << QString()
+            << "filter." + driver + ".process" << QString() << "filter." + driver + ".required" << "false";
+    return off;
+}
 
 // Only a single-parent tip unreachable from every fetched remote branch can
 // be undone. Ignore replacement objects when deciding where to move the ref.
@@ -56,24 +125,43 @@ bool operationInProgress(const QString &dir) {
 // Git must never stop to ask a question nobody can answer: there is no
 // terminal behind the window. A command that needs a password fails, and the
 // window says why, instead of hanging.
-QProcessEnvironment gitEnvironment() {
+QProcessEnvironment gitEnvironment(const QStringList &config = {}) {
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     env.insert("GIT_TERMINAL_PROMPT", "0");
     env.insert("GIT_OPTIONAL_LOCKS", "0");
     // Paths are file names, never patterns: discarding a file named "[ab].js"
     // must not also restore a.js and b.js.
     env.insert("GIT_LITERAL_PATHSPECS", "1");
-    if (!env.contains("GIT_SSH_COMMAND"))
+    // GIT_SSH_COMMAND would outrank a GIT_SSH the user set.
+    if (!env.contains("GIT_SSH_COMMAND") && !env.contains("GIT_SSH"))
         env.insert("GIT_SSH_COMMAND", "ssh -o BatchMode=yes");
+    // Config given this way outranks the repository's own, as -c does.
+    int count = env.value("GIT_CONFIG_COUNT").toInt();
+    for (qsizetype i = 0; i + 1 < config.size(); i += 2, ++count) {
+        env.insert(QString("GIT_CONFIG_KEY_%1").arg(count), config[i]);
+        env.insert(QString("GIT_CONFIG_VALUE_%1").arg(count), config[i + 1]);
+    }
+    if (count > 0)
+        env.insert("GIT_CONFIG_COUNT", QString::number(count));
     return env;
 }
 
 // For the scanning thread, which has no event loop to wait in.
 int runSync(const QString &repo, const QStringList &args, QByteArray *out) {
+    QStringList config;
+    if (readsFiles(args)) {
+        QByteArray filters;
+        if (runSync(repo, filterQuery, &filters) != 0)
+            return -1;
+        const auto off = filtersOff(filters);
+        if (!off)
+            return -1;
+        config = *off;
+    }
     QProcess process;
     process.setWorkingDirectory(repo);
-    process.setProcessEnvironment(gitEnvironment());
-    process.start("git", gitPrefix + args);
+    process.setProcessEnvironment(gitEnvironment(config));
+    process.start("git", gitArguments(args));
     process.closeWriteChannel();
     if (!process.waitForFinished(60000)) {
         process.kill();
@@ -434,6 +522,11 @@ QVariantList Backend::scanRoots(const QStringList &roots) {
     return repositories;
 }
 
+QString Backend::withoutCredentials(QString text) {
+    static const QRegularExpression credentials(R"((https?://)[^/\s]+@)", QRegularExpression::CaseInsensitiveOption);
+    return text.replace(credentials, "\\1");
+}
+
 QString Backend::githubOwner(const QByteArray &remoteConfig) {
     // git@github.com:owner/repo.git, https://github.com/owner/repo,
     // ssh://git@github.com/owner/repo, with or without credentials; github.com
@@ -605,7 +698,9 @@ QString Backend::defaultCloneLocation() const {
 
 QVariantMap Backend::clonePlan(const QString &url, const QString &location, const QString &name) const {
     // https://, ssh://, git://, file:// or scp-like user@host:path.
-    static const QRegularExpression remote("^(?:(?:https?|ssh|git|file)://\\S+|[\\w.-]+@[\\w.-]+:\\S+)$");
+    // Neither a user nor a host starts with "-", which ssh would read as an option.
+    static const QRegularExpression remote(
+        "^(?:(?:https?|ssh|git|file)://(?![^\\s/]*@-)[^\\s-]\\S*|\\w[\\w.-]*@\\w[\\w.-]*:\\S+)$");
     const QString cleanName = name.trimmed();
     const QString parent = expandPath(location);
     const QString target = parent.isEmpty() || cleanName.isEmpty() ? QString() : QDir(parent).filePath(cleanName);
@@ -661,7 +756,7 @@ void Backend::cloneRepository(const QString &url, const QString &location, const
             errors->remove(0, errors->size() - 64000);
         const auto lines = QString::fromUtf8(chunk).split(QRegularExpression("[\\r\\n]"), Qt::SkipEmptyParts);
         for (auto it = lines.crbegin(); it != lines.crend(); ++it) {
-            const QString line = it->trimmed();
+            const QString line = withoutCredentials(it->trimmed());
             if (line.isEmpty())
                 continue;
             if (line != m_cloneProgress) {
@@ -687,7 +782,7 @@ void Backend::cloneRepository(const QString &url, const QString &location, const
             for (const QString &line : QString::fromUtf8(*errors).split(QRegularExpression("[\\r\\n]"), Qt::SkipEmptyParts))
                 if (!line.startsWith("Cloning into") && !line.contains('%'))
                     message << line.trimmed();
-            QString text = message.join('\n').trimmed();
+            QString text = withoutCredentials(message.join('\n').trimmed());
             if (text.isEmpty())
                 text = tr("git clone failed");
             emit cloneFailed(text.size() > 2000 ? text.left(2000) + QStringLiteral("…") : text);
@@ -716,7 +811,7 @@ void Backend::cloneRepository(const QString &url, const QString &location, const
         finish(-1);
     });
     emit cloningChanged();
-    m_clone->start("git", gitPrefix + QStringList{"clone", "--progress", "--", url.trimmed(), target});
+    m_clone->start("git", gitArguments({"clone", "--progress", "--", url.trimmed(), target}));
     m_clone->closeWriteChannel();
 }
 
@@ -740,7 +835,7 @@ void Backend::refreshRepositoryStatuses() {
     m_statuses.setFuture(QtConcurrent::mapped(paths, [](const QString &path) {
         QByteArray out;
         Status status;
-        if (runSync(path, {"status", "--porcelain=v2", "--branch", "-z"}, &out) == 0)
+        if (runSync(path, {"status", "--porcelain=v2", "--branch", "-z", "--ignore-submodules=dirty"}, &out) == 0)
             status = parseStatus(out);
         return qMakePair(path, status);
     }));
@@ -776,6 +871,7 @@ void Backend::openRepository(const QString &path) {
     emit historyQueryChanged();
     loadDraft({});
     m_currentPath = clean;
+    m_workTreeChecked = false;
     ++m_statusGeneration;
     m_branch.clear();
     m_head.clear();
@@ -906,6 +1002,29 @@ void Backend::refresh() {
         loadStatus();
 }
 
+// What the window knew about the open repository's files and branch, gone,
+// so nothing offers to act on them.
+void Backend::forgetStatus() {
+    m_branch.clear();
+    m_head.clear();
+    m_conflicts.clear();
+    m_operationPending = false;
+    m_undoableCommit.clear();
+    m_upstream.clear();
+    m_remote.clear();
+    m_detached = m_unborn = false;
+    m_ahead = m_behind = 0;
+    m_changes.clear();
+    m_selectedChange = -1;
+    m_selectedChangePath.clear();
+    m_diff.clear();
+    m_diffNote.clear();
+    emit statusChanged();
+    emit changesChanged();
+    emit selectedChangeChanged();
+    emit diffChanged();
+}
+
 void Backend::loadStatus() {
     const int generation = ++m_statusGeneration;
     const QString repo = m_currentPath;
@@ -921,6 +1040,19 @@ void Backend::loadStatus() {
             return;
         if (!statusError->isEmpty()) {
             fail(*statusError);
+            return;
+        }
+        // A repository's config can set its files somewhere else entirely
+        // (core.worktree). Then discarding, stashing or pulling would change
+        // files outside the folder the window shows, so it isn't opened.
+        const QString workTree = QFileInfo(gitDirs->value(2)).canonicalFilePath();
+        m_workTreeChecked = !workTree.isEmpty() && workTree == QFileInfo(repo).canonicalFilePath();
+        if (!m_workTreeChecked) {
+            forgetStatus();
+            fail(workTree.isEmpty()
+                     ? tr("Cleartree couldn't tell where this repository's files are, so it won't open it.")
+                     : tr("This repository's files are kept outside its folder, in %1, so Cleartree won't open it.")
+                           .arg(gitDirs->value(2)));
             return;
         }
         if (m_branch != status->branch)
@@ -956,7 +1088,7 @@ void Backend::loadStatus() {
             emit worktreesChanged();
         }
         m_lastFetched = 0;
-        for (const QString &dir : std::as_const(*gitDirs)) {
+        for (const QString &dir : gitDirs->mid(0, 2)) {
             const QFileInfo fetchHead(QDir(repo).absoluteFilePath(dir) + "/FETCH_HEAD");
             if (fetchHead.exists())
                 m_lastFetched = std::max(m_lastFetched, fetchHead.lastModified().toMSecsSinceEpoch());
@@ -997,7 +1129,7 @@ void Backend::loadStatus() {
             *localTip = QString::fromLatin1(parts.first());
         finish();
     });
-    git(repo, {"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"},
+    git(repo, {"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all", "--ignore-submodules=dirty"},
         [status, statusError, finish](int code, const QByteArray &out, const QByteArray &err) {
             if (code == 0)
                 *status = parseStatus(out);
@@ -1009,7 +1141,7 @@ void Backend::loadStatus() {
         *remotes = QString::fromUtf8(out).split('\n', Qt::SkipEmptyParts);
         finish();
     });
-    git(repo, {"rev-parse", "--absolute-git-dir", "--git-common-dir"},
+    git(repo, {"rev-parse", "--absolute-git-dir", "--git-common-dir", "--show-toplevel"},
         [gitDirs, finish](int, const QByteArray &out, const QByteArray &) {
             *gitDirs = QString::fromUtf8(out).split('\n', Qt::SkipEmptyParts);
             finish();
@@ -1067,7 +1199,10 @@ QVariantList Backend::parseDiff(const QByteArray &output, QString *note) {
     note->clear();
     bool inHunk = false;
     int oldLine = 0, newLine = 0;
-    for (const QByteArray &raw : output.split('\n')) {
+    // A diff stopped at maxDiffBytes ends partway through a line.
+    const bool cut = output.size() >= maxDiffBytes;
+    const QByteArray whole = cut ? output.left(std::max<qsizetype>(0, output.lastIndexOf('\n'))) : output;
+    for (const QByteArray &raw : whole.split('\n')) {
         const QString line = QString::fromUtf8(raw);
         if (line.startsWith("Binary files ") || line == "GIT binary patch") {
             *note = "binary";
@@ -1117,7 +1252,9 @@ QVariantList Backend::parseDiff(const QByteArray &output, QString *note) {
             ++i;
         markChangedWords(lines, first, split, i, remainingTokens);
     }
-    if (lines.isEmpty())
+    if (cut && note->isEmpty())
+        *note = "large";
+    else if (lines.isEmpty())
         *note = "empty";
     return lines;
 }
@@ -1133,14 +1270,16 @@ void Backend::loadDiff() {
     const QVariantMap change = m_changes[m_selectedChange].toMap();
     const QString path = change.value("path").toString();
     // Every diff shown passes --no-ext-diff and --no-textconv, so a
-    // repository's config can't make showing one run a program.
+    // repository's config can't make showing one run a program, and a
+    // submodule's own files aren't looked at: that would run git inside it,
+    // under its config.
     QStringList args;
     if (change.value("untracked").toBool())
         args = {"diff", "--no-index", "--no-ext-diff", "--no-textconv", "--", "/dev/null", path};
     else if (m_unborn)
-        args = {"diff", "--cached", "--no-ext-diff", "--no-textconv", "--", path};
+        args = {"diff", "--cached", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--", path};
     else {
-        args = {"diff", "HEAD", "--no-ext-diff", "--no-textconv", "-M", "--", path};
+        args = {"diff", "HEAD", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "-M", "--", path};
         if (!change.value("oldPath").toString().isEmpty())
             args << change.value("oldPath").toString();
     }
@@ -1150,7 +1289,7 @@ void Backend::loadDiff() {
             return;
         m_diff = parseDiff(out, &m_diffNote);
         emit diffChanged();
-    });
+    }, {}, maxDiffBytes);
 }
 
 // Branches ---------------------------------------------------------------
@@ -1202,7 +1341,7 @@ void Backend::switchBranch(const QString &name, bool remote) {
 void Backend::createBranch(const QString &name) {
     const QString trimmed = name.trimmed();
     if (!trimmed.isEmpty())
-        action("switch", {"switch", "-c", trimmed});
+        action("switch", {"switch", "-c", trimmed, "--"});
 }
 
 // History ----------------------------------------------------------------
@@ -1352,7 +1491,7 @@ void Backend::readHistory(int generation, const QSet<QString> &unpushed) {
                       (query.isEmpty() ? QString() : QString("%x1f%b"))};
     if (query.isEmpty())
         args << "-n" << QString::number(historyLength);
-    log->start("git", gitPrefix + args);
+    log->start("git", gitArguments(args));
     log->closeWriteChannel();
 }
 
@@ -1457,7 +1596,7 @@ void Backend::loadCommitDiff() {
             return;
         m_commitDiff = parseDiff(out, &m_commitDiffNote);
         emit commitDiffChanged();
-    });
+    }, {}, maxDiffBytes);
 }
 
 // Stashes ----------------------------------------------------------------
@@ -1590,7 +1729,7 @@ void Backend::loadStashDiff() {
             return;
         m_stashDiff = parseDiff(out, &m_stashDiffNote);
         emit stashDiffChanged();
-    });
+    }, {}, maxDiffBytes);
 }
 
 void Backend::stashAll() {
@@ -1637,12 +1776,22 @@ void Backend::discard(const QVariantList &changes) {
     // keeps its changes, and git is only asked to restore the rest.
     QByteArray tracked;
     QStringList kept;
+    const QString root = QFileInfo(m_currentPath).canonicalFilePath();
     for (const QVariant &entry : changes) {
         const QVariantMap change = entry.toMap();
         const QString path = change.value("path").toString();
+        if (path.isEmpty())
+            continue;
         const QString file = QDir(m_currentPath).absoluteFilePath(path);
         // A broken symlink is there too, though exists() follows it.
         const QFileInfo info(file);
+        // A folder on the way can be a symlink to somewhere else, and what
+        // is there isn't the repository's to throw away.
+        const QString folder = QFileInfo(info.absolutePath()).canonicalFilePath();
+        if (root.isEmpty() || (!folder.isEmpty() && folder != root && !folder.startsWith(root + '/'))) {
+            kept << path;
+            continue;
+        }
         if ((info.exists() || info.isSymLink()) && !m_trash(file)) {
             kept << path;
             continue;
@@ -1799,7 +1948,7 @@ void Backend::saveDraft() {
 // Actions ----------------------------------------------------------------
 
 void Backend::commit(const QString &summary, const QString &description) {
-    if (summary.trimmed().isEmpty() || !m_busy.isEmpty() || !m_conflicts.isEmpty())
+    if (summary.trimmed().isEmpty() || !m_busy.isEmpty() || !m_conflicts.isEmpty() || !m_workTreeChecked)
         return;
     QByteArray paths;
     int included = 0;
@@ -1865,7 +2014,7 @@ void Backend::verifyHead(const QString &name, std::function<void()> proceed) {
     if (!m_busy.isEmpty() || m_branch.isEmpty() || m_head.isEmpty())
         return;
     setBusy(name);
-    git(m_currentPath, {"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no"},
+    git(m_currentPath, {"status", "--porcelain=v2", "--branch", "-z", "--untracked-files=no", "--ignore-submodules=dirty"},
         [this, repo = m_currentPath, branch = m_branch, head = m_head, upstream = m_upstream, proceed]
         (int code, const QByteArray &out, const QByteArray &) {
             const auto status = parseStatus(out);
@@ -1914,7 +2063,7 @@ void Backend::markResolved(const QString &path) {
             }
             // Git understands the conflict marker size set in .gitattributes.
             git(repo, {"-c", "core.whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab",
-                       "diff", "--check", "--no-ext-diff", "--no-textconv", "--", path},
+                       "diff", "--check", "--no-ext-diff", "--no-textconv", "--ignore-submodules=dirty", "--", path},
                 [this, repo, path, head, branch](int code, const QByteArray &out, const QByteArray &err) {
                     setBusy({});
                     if (repo != m_currentPath)
@@ -2001,16 +2150,15 @@ void Backend::push() {
             args << "--set-upstream" << "--" << m_remote << "HEAD";
         // The user can switch repositories while Git waits for a remote.
         action("push", args, {}, {}, [this, repo = m_currentPath, publishing, branch = m_branch, remote = m_remote](QString details) {
-            static const QRegularExpression credentials(R"((https?://)[^/\s]+@)", QRegularExpression::CaseInsensitiveOption);
-            details.replace(credentials, "\\1");
-            emit pushFailed(repo, publishing, branch, remote, details.trimmed());
+            emit pushFailed(repo, publishing, branch, remote, withoutCredentials(details).trimmed());
         });
     });
 }
 
 void Backend::action(const QString &name, const QStringList &args, std::function<void()> after,
                      const QByteArray &input, std::function<void(const QString &)> onError) {
-    if (!m_busy.isEmpty() || m_currentPath.isEmpty())
+    // Nothing changes a repository before its files are known to be in its folder.
+    if (!m_busy.isEmpty() || m_currentPath.isEmpty() || !m_workTreeChecked)
         return;
     setBusy(name);
     git(m_currentPath, args,
@@ -2033,10 +2181,29 @@ void Backend::action(const QString &name, const QStringList &args, std::function
         input);
 }
 
-void Backend::git(const QString &repo, const QStringList &args, Done done, const QByteArray &input) {
+void Backend::git(const QString &repo, const QStringList &args, Done done, const QByteArray &input,
+                  qsizetype maxOutput) {
+    if (!readsFiles(args)) {
+        runGit(repo, args, {}, done, input, maxOutput);
+        return;
+    }
+    runGit(repo, filterQuery, {}, [this, repo, args, done, input, maxOutput](int code, const QByteArray &out,
+                                                                           const QByteArray &err) {
+        const auto off = code == 0 ? filtersOff(out) : std::nullopt;
+        if (code != 0)
+            done(code, {}, err);
+        else if (!off)
+            done(-1, {}, tr("This repository names a filter Cleartree can't switch off, so its files weren't read.").toUtf8());
+        else
+            runGit(repo, args, *off, done, input, maxOutput);
+    });
+}
+
+void Backend::runGit(const QString &repo, const QStringList &args, const QStringList &config, Done done,
+                     const QByteArray &input, qsizetype maxOutput) {
     auto *process = new QProcess(this);
     process->setWorkingDirectory(repo);
-    process->setProcessEnvironment(gitEnvironment());
+    process->setProcessEnvironment(gitEnvironment(config));
     // A push still running when the window closes finishes before the app quits.
     auto locker = std::make_shared<QEventLoopLocker>();
     connect(process, &QProcess::finished, this, [process, done, locker](int code, QProcess::ExitStatus status) {
@@ -2050,7 +2217,13 @@ void Backend::git(const QString &repo, const QStringList &args, Done done, const
         done(-1, {}, "git could not be started. Is it installed?");
         process->deleteLater();
     });
-    process->start("git", gitPrefix + args);
+    // Past maxOutput, git stops, and what it wrote so far is the answer.
+    if (maxOutput > 0)
+        connect(process, &QProcess::readyReadStandardOutput, this, [process, maxOutput] {
+            if (process->bytesAvailable() >= maxOutput)
+                process->kill();
+        });
+    process->start("git", gitArguments(args));
     if (!input.isEmpty())
         process->write(input);
     process->closeWriteChannel();
@@ -2064,7 +2237,7 @@ void Backend::setBusy(const QString &busy) {
 }
 
 void Backend::fail(const QString &message) {
-    QString text = message.trimmed();
+    QString text = withoutCredentials(message).trimmed();
     if (text.size() > 2000)
         text = text.left(2000) + QStringLiteral("…");
     m_error = text;

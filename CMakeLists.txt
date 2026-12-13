@@ -9,6 +9,10 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 
+# Full RELRO, as Arch builds its packages: every symbol is bound at start and
+# the tables that hold them become read-only, so a local build is as hard.
+add_link_options(-Wl,-z,relro,-z,now)
+
 find_package(Qt6 REQUIRED COMPONENTS Core Gui Network Qml Quick QuickControls2 DBus Concurrent Test QuickTest)
 
 # Everything but main.cpp, shared by the app and the tests, so each source
